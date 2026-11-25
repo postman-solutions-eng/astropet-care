@@ -1,0 +1,24 @@
+{
+  "name": "carebert",
+  "version": "1.0.0",
+  "description": "A caretaker agent that watches Egbert over Kafka and attends to his needs",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node --experimental-sqlite agent/index.ts",
+    "dev": "node --experimental-sqlite --watch agent/index.ts",
+    "test": "node --experimental-sqlite --test 'test/*.test.ts'",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@astropods/adapter-core": "latest",
+    "kafkajs": "^2.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,68 @@
+// config.ts — the one place env vars become typed config.
+
+function str(name: string, fallback: string): string {
+  const raw = process.env[name];
+  return raw === undefined || raw === '' ? fallback : raw;
+}
+function num(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+function bool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(raw.toLowerCase());
+}
+
+export interface Config {
+  name: string; // how Carebert signs its care actions
+  dataDir: string;
+  dbPath: string;
+  logLevel: string;
+  kafka: {
+    enabled: boolean;
+    brokers: string[];
+    ssl: boolean;
+    sslVerify: boolean;
+    username: string | undefined;
+    password: string | undefined;
+    clientId: string;
+    groupId: string;
+    topicPrefix: string;
+    replicationFactor: number;
+  };
+  careCooldownMs: number; // minimum time between two tries for the same need
+  roundsIntervalMs: number; // how often Carebert walks the rounds
+  careEnabled: boolean; // false = watch and count only, send no care
+}
+
+export function loadConfig(): Config {
+  const brokers = str('KAFKA_BROKERS', '')
+    .split(',')
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const dataDir = str('DATA_DIR', '/data');
+  return {
+    name: str('CAREBERT_NAME', 'Carebert'),
+    dataDir,
+    dbPath: `${dataDir}/care.sqlite`,
+    logLevel: str('LOG_LEVEL', 'info'),
+    kafka: {
+      enabled: bool('KAFKA_ENABLED', brokers.length > 0) && brokers.length > 0,
+      brokers,
+      ssl: bool('KAFKA_SSL', true),
+      sslVerify: bool('KAFKA_SSL_VERIFY', false),
+      username: process.env.KAFKA_USERNAME || undefined,
+      password: process.env.KAFKA_PASSWORD || undefined,
+      clientId: str('KAFKA_CLIENT_ID', `carebert-${str('ASTRO_AGENT_NAME', 'care')}`),
+      groupId: str('KAFKA_GROUP_ID', 'carebert-watchers'),
+      topicPrefix: str('KAFKA_TOPIC_PREFIX', ''),
+      replicationFactor: num('KAFKA_REPLICATION_FACTOR', 1),
+    },
+    careCooldownMs: num('CARE_COOLDOWN_MS', 30_000),
+    roundsIntervalMs: num('ROUNDS_INTERVAL_MS', 120_000),
+    careEnabled: bool('CARE_ENABLED', true),
+  };
+}

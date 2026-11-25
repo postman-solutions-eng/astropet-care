@@ -1,0 +1,64 @@
+spec: blueprint/v1
+name: carebert
+
+agent:
+  build:
+    context: .
+    dockerfile: Dockerfile
+  # Single replica: the stats live in SQLite on the per-replica /data volume.
+  distributed: false
+  interfaces:
+    messaging: true
+    frontend: false
+  inputs:
+    - name: KAFKA_BROKERS
+      datatype: string
+      default: ""
+      description: Comma-separated Kafka bootstrap servers (host:port). Empty disables Kafka.
+    - name: KAFKA_USERNAME
+      datatype: string
+      default: ""
+      description: SASL PLAIN username for the broker.
+    - name: KAFKA_PASSWORD
+      datatype: string
+      secret: true
+      default: ""
+      description: SASL PLAIN password for the broker.
+    - name: KAFKA_SSL
+      datatype: string
+      default: "true"
+      description: Use TLS to the broker (true | false).
+    - name: KAFKA_SSL_VERIFY
+      datatype: string
+      default: "false"
+      description: Verify the broker certificate. false accepts the demo broker's self-signed certificate.
+    - name: KAFKA_TOPIC_PREFIX
+      datatype: string
+      default: ""
+      description: Prefix for all topic names; must match Egbert's.
+    - name: KAFKA_GROUP_ID
+      datatype: string
+      default: carebert-watchers
+      description: Consumer group for the needs, status and results topics.
+    - name: CARE_COOLDOWN_MS
+      datatype: number
+      default: "30000"
+      description: Minimum time before Carebert tries to answer the same need again.
+    - name: ROUNDS_INTERVAL_MS
+      datatype: number
+      default: "120000"
+      description: How often Carebert walks the rounds and attends to open needs.
+    - name: CARE_ENABLED
+      datatype: string
+      default: "true"
+      description: false = only watch and count, send no care.
+    - name: LOG_LEVEL
+      datatype: string
+      default: info
+      description: Log verbosity (debug | info | warn | error).
+
+dev:
+  command: node --experimental-sqlite --watch agent/index.ts
+  interfaces:
+    messaging:
+      adapters: [web]
