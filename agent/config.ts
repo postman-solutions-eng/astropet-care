@@ -36,6 +36,11 @@ export interface Config {
   careCooldownMs: number; // minimum time between two tries for the same need
   roundsIntervalMs: number; // how often Carebert walks the rounds
   careEnabled: boolean; // false = watch and count only, send no care
+  gatewayUrl: string | undefined;
+  gatewayApiKey: string | undefined;
+  model: string;
+  voiceMaxCallsPerHour: number;
+  voiceCooldownMs: number;
 }
 
 export function loadConfig(): Config {
@@ -64,5 +69,10 @@ export function loadConfig(): Config {
     careCooldownMs: num('CARE_COOLDOWN_MS', 30_000),
     roundsIntervalMs: num('ROUNDS_INTERVAL_MS', 120_000),
     careEnabled: bool('CARE_ENABLED', true),
+    gatewayUrl: process.env.ASTRO_GATEWAY_URL,
+    gatewayApiKey: process.env.ASTRO_GATEWAY_API_KEY,
+    model: str('MODEL_DEFAULT', 'claude-haiku-4-5'),
+    voiceMaxCallsPerHour: num('VOICE_MAX_CALLS_PER_HOUR', 60),
+    voiceCooldownMs: num('VOICE_COOLDOWN_MS', 2000),
   };
 }

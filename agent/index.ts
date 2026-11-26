@@ -7,6 +7,7 @@ import { CareBridge, resolveTopics } from './kafka/bridge.ts';
 import { DEFAULT_TOPICS } from './kafka/contract.ts';
 import { KafkaJsTransport } from './kafka/kafkajs-transport.ts';
 import { createLogger } from './log.ts';
+import { GatewayVoice } from './voice.ts';
 import { Stats } from './stats.ts';
 import { startMessaging } from './transport/messaging.ts';
 
@@ -37,6 +38,14 @@ async function main(): Promise<void> {
     name: cfg.name,
     kafkaConnected: () => bridge?.isConnected ?? false,
     careEnabled: cfg.careEnabled,
+    voice: new GatewayVoice({
+      gatewayUrl: cfg.gatewayUrl,
+      apiKey: cfg.gatewayApiKey,
+      model: cfg.model,
+      maxCallsPerHour: cfg.voiceMaxCallsPerHour,
+      cooldownMs: cfg.voiceCooldownMs,
+      log,
+    }),
   });
   startMessaging(chat, log);
 

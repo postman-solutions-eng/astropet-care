@@ -82,6 +82,11 @@ function cfg(over: Partial<Config> = {}): Config {
     careCooldownMs: 30_000,
     roundsIntervalMs: 3_600_000,
     careEnabled: true,
+    gatewayUrl: undefined,
+    gatewayApiKey: undefined,
+    model: 'test',
+    voiceMaxCallsPerHour: 60,
+    voiceCooldownMs: 0,
     ...over,
   };
 }
@@ -269,7 +274,7 @@ test('chat reports statistics from the database, and helps when it does not unde
   const h = await harness();
   try {
     const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => h.bridge.isConnected, careEnabled: true, now: () => T0 + 60_000 });
-    assert.match(chat.handle('stats'), /Nothing to report yet/);
+    assert.match(await chat.handle('stats'), /Nothing to report yet/);
 
     await h.deliver(topics.status, status({ hunger: 1 }));
     await h.deliver(topics.needs, need({ plea: 'I have not eaten since the Cretaceous.' }));
@@ -279,18 +284,18 @@ test('chat reports statistics from the database, and helps when it does not unde
       at: new Date(T0).toISOString(),
     });
 
-    const stats = chat.handle('give me the stats');
+    const stats = await chat.handle('give me the stats');
     assert.match(stats, /Needs I have seen: 1/);
     assert.match(stats, /Care actions sent: 1 \(feed 1\)/);
     assert.match(stats, /Actions that clearly helped \(outcome OK\): 1/);
 
-    assert.match(chat.handle('how is egbert?'), /Egbert\*\* · generation 1/);
-    assert.match(chat.handle('how is egbert?'), /Cretaceous/, 'quotes his latest plea');
-    assert.match(chat.handle('needs'), /hungry \(severity 2\) — I answer with feed/);
-    assert.match(chat.handle('what did you do lately'), /feed for hungry → OK/);
-    assert.match(chat.handle('what did you do lately'), /Egbert: “Finally\. Nom/, 'quotes his reply');
-    assert.match(chat.handle('what do you take care of?'), /hungry → feed/);
-    assert.match(chat.handle('blah'), /I'm Carebert/);
+    assert.match(await chat.handle('how is egbert?'), /Egbert\*\* · generation 1/);
+    assert.match(await chat.handle('how is egbert?'), /Cretaceous/, 'quotes his latest plea');
+    assert.match(await chat.handle('needs'), /hungry \(severity 2\) — I answer with feed/);
+    assert.match(await chat.handle('what did you do lately'), /feed for hungry → OK/);
+    assert.match(await chat.handle('what did you do lately'), /Egbert: “Finally\. Nom/, 'quotes his reply');
+    assert.match(await chat.handle('what do you take care of?'), /hungry → feed/);
+    assert.match(await chat.handle('blah'), /I'm Carebert/);
   } finally {
     await h.cleanup();
   }
@@ -376,9 +381,9 @@ test('when the pet dies Carebert stops caring, mourns, and learns from its own n
     assert.equal(h.transport.sent.length, before);
 
     const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0 + 20 * 60_000 });
-    assert.match(chat.handle('status'), /mourning \*\*?Egbert|mourning Egbert/);
-    assert.match(chat.handle('what did you learn'), /switch the light on first/);
-    assert.match(chat.handle('needs'), /needs nothing any more/);
+    assert.match(await chat.handle('status'), /mourning \*\*?Egbert|mourning Egbert/);
+    assert.match(await chat.handle('what did you learn'), /switch the light on first/);
+    assert.match(await chat.handle('needs'), /needs nothing any more/);
   } finally {
     await h.cleanup();
   }
@@ -401,4 +406,96 @@ test('the end of the status record alone is enough to start mourning, and a new 
   } finally {
     await h.cleanup();
   }
+});
+
+// --- voice ----------------------------------------------------------------------
+
+import type { CareVoice, VoiceRequest } from '../agent/voice.ts';
+import { GatewayVoice, systemPrompt } from '../agent/voice.ts';
+
+function fakeVoice(reply: string | null | Error) {
+  const calls: VoiceRequest[] = [];
+  const voice: CareVoice = {
+    async say(req) {
+      calls.push(req);
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+  };
+  return { voice, calls };
+}
+
+test('with a voice, a status answer is a spoken line above the unchanged facts', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, status({ hunger: 1 }));
+    const { voice, calls } = fakeVoice('He is peckish, and I am on it.');
+    const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0 + 60_000, voice });
+    const plain = await new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0 + 60_000 }).handle('status');
+    const spoken = await chat.handle('status');
+    assert.equal(spoken, `He is peckish, and I am on it.\n\n${plain}`, 'the facts are exactly the deterministic answer');
+    assert.equal(calls[0]!.topic, 'status');
+    assert.match(calls[0]!.facts, /hunger 1\/4/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('free talk gets a spoken answer plus the status; without a voice it gets the help list', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, status());
+    const { voice, calls } = fakeVoice('Nothing new, which is how I like it.');
+    const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0, voice });
+    const out = await chat.handle('tell me a joke');
+    assert.match(out, /^Nothing new/);
+    assert.match(out, /Egbert\*\* · generation 1/);
+    assert.equal(calls[0]!.topic, 'talk');
+    assert.equal(calls[0]!.userText, 'tell me a joke');
+
+    const mute = fakeVoice(null).voice;
+    const quiet = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0, voice: mute });
+    assert.match(await quiet.handle('tell me a joke'), /I'm Carebert/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a voice that fails never breaks an answer', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, status());
+    const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0, voice: fakeVoice(new Error('boom')).voice });
+    assert.match(await chat.handle('status'), /Egbert\*\* · generation 1/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('while mourning, the voice is given the lessons and the mourning prompt', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, status());
+    await h.deliver(topics.status, null);
+    const { voice, calls } = fakeVoice('I should have done better.');
+    const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0 + 60_000, voice });
+    const out = await chat.handle('how is he?');
+    assert.match(out, /^I should have done better\./);
+    assert.match(out, /I am mourning Egbert/);
+    assert.match(calls[0]!.facts, /HE HAS DIED/);
+    assert.match(calls[0]!.facts, /MY LESSONS/);
+    assert.match(systemPrompt('mourning'), /in mourning/);
+    assert.doesNotMatch(systemPrompt('status'), /in mourning/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('the gateway voice stays silent when unconfigured or over its hourly cap, without calling out', async () => {
+  const log = createLogger('error');
+  const none = new GatewayVoice({ gatewayUrl: undefined, apiKey: undefined, model: 'm', maxCallsPerHour: 10, cooldownMs: 0, log });
+  assert.equal(await none.say({ topic: 'status', facts: 'x' }), null);
+  const capped = new GatewayVoice({ gatewayUrl: 'http://127.0.0.1:1', apiKey: 'k', model: 'm', maxCallsPerHour: 0, cooldownMs: 0, log });
+  assert.equal(await capped.say({ topic: 'status', facts: 'x' }), null);
+  assert.equal(capped.fallbackCount, 1);
 });

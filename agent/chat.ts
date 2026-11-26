@@ -5,6 +5,7 @@ import type { Stats } from './stats.ts';
 import type { StatusSnapshot } from './kafka/contract.ts';
 import { needsFromStatus } from './kafka/contract.ts';
 import { ACTION_FOR_NEED } from './brain.ts';
+import type { CareVoice, Topic } from './voice.ts';
 
 export const HELP = [
   "I'm Carebert. I look after Egbert, a virtual pet, and I talk to him over Kafka.",
@@ -36,27 +37,77 @@ function dur(ms: number | null): string {
 
 export class CareChat {
   private readonly stats: Stats;
-  private readonly info: { name: string; kafkaConnected: () => boolean; careEnabled: boolean; now?: () => number };
+  private readonly info: { name: string; kafkaConnected: () => boolean; careEnabled: boolean; now?: () => number; voice?: CareVoice };
 
   constructor(
     stats: Stats,
-    info: { name: string; kafkaConnected: () => boolean; careEnabled: boolean; now?: () => number },
+    info: { name: string; kafkaConnected: () => boolean; careEnabled: boolean; now?: () => number; voice?: CareVoice },
   ) {
     this.stats = stats;
     this.info = info;
   }
 
-  handle(text: string): string {
+  // The answer is always the deterministic text. When there is a voice, a short
+  // in-character paragraph goes above it; the voice only words what the facts say.
+  async handle(text: string, topicHint?: Topic): Promise<string> {
     const t = ` ${text.trim().toLowerCase()} `;
     const has = (...w: string[]) => w.some((x) => t.includes(x));
-    if (has('mourn', 'lesson', 'reflect', 'grief', 'learn', 'sorry', 'what went wrong')) return this.mourningText();
-    if (has('status', 'how is', "how's")) return this.statusText();
-    if (has('stat', 'numbers', 'how many', 'how fast', 'how well')) return this.statsText();
-    if (has(' needs', 'need right now', 'what does egbert need', 'open need')) return this.needsText();
-    if (has('last', 'recent', 'history', 'what did you do')) return this.lastText();
+    if (has(' help ') || t.trim() === 'help') return HELP;
     if (has('duties', 'what do you do', 'what do you take care', 'take care of', 'how do you', 'rules')) return this.dutiesText();
-    if (has('egbert', 'status', 'how is', "how's", 'pet')) return this.statusText();
-    return HELP;
+    let topic: Topic;
+    let body: string;
+    if (has('mourn', 'lesson', 'reflect', 'grief', 'learn', 'sorry', 'what went wrong')) [topic, body] = ['mourning', this.mourningText()];
+    else if (has('status', 'how is', "how's")) [topic, body] = ['status', this.statusText()];
+    else if (has('stat', 'numbers', 'how many', 'how fast', 'how well')) [topic, body] = ['stats', this.statsText()];
+    else if (has(' needs', 'need right now', 'what does egbert need', 'open need')) [topic, body] = ['needs', this.needsText()];
+    else if (has('last', 'recent', 'history', 'what did you do')) [topic, body] = ['last', this.lastText()];
+    else if (has('egbert', ' pet', ' now', ' today', ' doing')) [topic, body] = ['status', this.statusText()];
+    else {
+      // Free talk: with a voice Carebert answers in his own words and shows the status;
+      // without one he shows the help list.
+      const said = await this.voiced('talk', text);
+      return said ? `${said}\n\n${this.statusText()}` : HELP;
+    }
+    const said = await this.voiced(topicHint ?? topic, text);
+    return said ? `${said}\n\n${body}` : body;
+  }
+
+  private async voiced(topic: Topic, userText: string): Promise<string | null> {
+    const voice = this.info.voice;
+    if (!voice) return null;
+    try {
+      return await voice.say({ topic, facts: this.facts(), userText });
+    } catch {
+      return null; // a voice must never break an answer
+    }
+  }
+
+  // Everything the voice may rely on, as plain lines from the database.
+  private facts(): string {
+    const now = (this.info.now ?? Date.now)();
+    const lines: string[] = [];
+    const s = this.stats.getStatus();
+    const m = this.stats.getMourning();
+    if (s) {
+      lines.push(
+        `EGBERT (last heard ${ago(now - Date.parse(s.at))}): ${s.stage.toLowerCase()}, generation ${s.generation}, hunger ${s.hunger}/4, happiness ${s.happiness}/4, ` +
+          `poop ${s.poop}, ${s.sick ? 'sick' : 'not sick'}, ${s.asleep ? 'asleep' : 'awake'}`,
+      );
+    } else {
+      lines.push('EGBERT: I have not heard from him yet.');
+    }
+    if (m) {
+      lines.push(`HE HAS DIED: ${m.name} (generation ${m.generation}) died ${ago(now - m.diedAt)}. I have stopped sending care and am mourning.`);
+      lines.push(`MY LESSONS: ${m.lessons.join(' ')}`);
+    }
+    const sum = this.stats.summary();
+    lines.push(`MY WORK: ${sum.needsSeen} needs seen, ${sum.actionsSent} care actions sent, ${sum.helped} clearly helped.`);
+    const plea = this.stats.latestPlea();
+    if (plea) lines.push(`HIS LAST WORDS ABOUT A NEED (${plea.need}): "${plea.plea}"`);
+    const recent = this.stats.recentActions(3).map((r) => `${r.action} for ${r.need} -> ${r.outcome ?? 'no answer yet'}`);
+    if (recent.length) lines.push(`MY LATEST ACTIONS: ${recent.join('; ')}`);
+    if (!this.info.kafkaConnected()) lines.push('I am not connected to Kafka at the moment.');
+    return lines.join('\n');
   }
 
   private statsText(): string {

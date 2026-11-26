@@ -52,10 +52,19 @@ agent:
       datatype: string
       default: "true"
       description: false = only watch and count, send no care.
+    - name: VOICE_MAX_CALLS_PER_HOUR
+      datatype: number
+      default: "60"
+      description: Hard ceiling on model calls per hour; Carebert answers without his voice above it.
     - name: LOG_LEVEL
       datatype: string
       default: info
       description: Log verbosity (debug | info | warn | error).
+
+models:
+  default:
+    provider: gateway
+    models: [claude-haiku-4-5]
 
 dev:
   command: node --experimental-sqlite --watch agent/index.ts

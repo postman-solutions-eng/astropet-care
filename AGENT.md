@@ -39,6 +39,10 @@ directly: they talk over Kafka.
 - A sleeping Egbert refuses all care except the lights. Carebert leaves him alone while he sleeps, dims a light he left on (`sleepy`), and in an emergency (sick, starving, very dirty) sends `lights_on` first. Egbert wakes for a while, and Carebert treats him as soon as the wake-up is confirmed.
 - When Egbert dies (a `dead` need, or the end of his status record) Carebert stops all care, shows that it is mourning in `status`, and writes down lessons computed from its own records. A newly hatched pet ends the mourning.
 
+## Voice
+
+Decisions, numbers and lessons are rules and SQL; there is no model in the care loop. In chat, when the AI gateway is configured, Carebert adds a short in-character paragraph above the factual answer (status, stats, needs, last, mourning, and free talk). The model is only given the facts from the database and is told not to invent any. It is capped per hour (`VOICE_MAX_CALLS_PER_HOUR`), never retries a 429, and without it Carebert answers exactly as before.
+
 ## Limitations
 
 - One replica; the statistics live in SQLite on `/data`.

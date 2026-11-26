@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@astropods/adapter-core": "latest",
-    "kafkajs": "^2.2.4"
+    "kafkajs": "^2.2.4",
+    "openai": "^4.104.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

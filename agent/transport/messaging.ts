@@ -22,7 +22,7 @@ export class CareAdapter implements AgentAdapter {
   async stream(prompt: string, hooks: StreamHooks, options: StreamOptions): Promise<void> {
     try {
       hooks.onStatusUpdate({ status: 'THINKING' });
-      hooks.onChunk(this.chat.handle(prompt));
+      hooks.onChunk(await this.chat.handle(prompt));
       hooks.onFinish();
     } catch (err) {
       this.log.error('turn failed', { err: String(err), conversationId: options.conversationId });
