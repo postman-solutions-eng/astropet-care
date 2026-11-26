@@ -10,9 +10,10 @@ import { randomUUID } from 'node:crypto';
 import type { Brain } from '../brain.ts';
 import type { Config } from '../config.ts';
 import type { Logger } from '../log.ts';
+import { reflect } from '../mourning.ts';
 import type { Stats } from '../stats.ts';
-import { needsFromStatus, parseJson, parseNeedEvent, parseResult, parseStatus } from './contract.ts';
-import type { CareRequest, NeedKind, TopicNames } from './contract.ts';
+import { inEmergency, needsFromStatus, parseJson, parseNeedEvent, parseResult, parseStatus } from './contract.ts';
+import type { CareRequest, NeedKind, StatusSnapshot, TopicNames } from './contract.ts';
 
 export interface KafkaTransport {
   connect(): Promise<void>;
@@ -124,7 +125,13 @@ export class CareBridge {
         log.warn('skipped a malformed need event');
         return;
       }
-      if (!stats.recordNeed(need)) {
+      this.endMourningIfNewPet(need.petId);
+      const fresh = stats.recordNeed(need);
+      if (need.need === 'dead') {
+        this.mourn(need.petId, need.petName, need.generation); // the pet has passed: stop caring, reflect
+        return;
+      }
+      if (!fresh) {
         this.skipped++; // seen before (a replay after a restart)
         return;
       }
@@ -133,17 +140,27 @@ export class CareBridge {
         this.skipped++; // stale: it was announced long ago, rounds will cover what is still open
         return;
       }
-      await this.attend(need.petId, need.need, need.severity, 'event', need.eventId, Date.parse(need.at));
+      await this.attend(need.petId, need.need, need.severity, 'event', need.eventId, Date.parse(need.at), {
+        asleep: need.asleep,
+        emergency: inEmergency({ stage: need.stage, sick: need.sick, hunger: need.hearts.hunger, poop: need.poop }),
+      });
       return;
     }
 
     if (topic === topics.status) {
-      if (value === null) return; // tombstone: the pet died, nothing to remember
+      if (value === null) {
+        // Tombstone: the pet's status record ended, which is how Egbert says he died.
+        // The key is not delivered, so it is the last pet we knew.
+        const last = stats.getStatus();
+        if (last) this.mourn(last.petId, last.name, last.generation);
+        return;
+      }
       const status = parseStatus(parsed);
       if (!status) {
         this.skipped++;
         return;
       }
+      this.endMourningIfNewPet(status.petId);
       const previous = stats.getStatus();
       if (previous && previous.petId !== status.petId) brain.forgetPet(previous.petId);
       stats.setStatus(status);
@@ -157,6 +174,38 @@ export class CareBridge {
         return;
       }
       stats.recordResult(result, this.d.now());
+      // A wake-up that worked: treat him now instead of waiting for the next round.
+      if (result.action === 'lights_on' && result.applied && !result.pet.asleep) {
+        const last = stats.getStatus();
+        const snap = { ...(last && last.petId === result.petId ? last : {}), petId: result.petId, ...result.pet } as StatusSnapshot;
+        await this.attendAll(snap, 'round');
+      }
+    }
+  }
+
+  // The pet died: stop all care, and write down what my own numbers say I should do differently.
+  private mourn(petId: string, name: string, generation: number): void {
+    const { stats, log } = this.d;
+    if (stats.getMourning()?.petId === petId) return;
+    const diedAt = stats.deadNeedAt(petId) ?? this.d.now();
+    const lessons = reflect(name, stats.petFacts(petId, diedAt));
+    stats.setMourning({ petId, name, generation, diedAt, lessons });
+    log.info('mourning', { petId, name, lessons: lessons.length });
+  }
+
+  // A different pet appearing means a new egg hatched: mourning is over.
+  private endMourningIfNewPet(petId: string): void {
+    const m = this.d.stats.getMourning();
+    if (m && m.petId !== petId) {
+      this.d.stats.setMourning(null);
+      this.d.log.info('a new pet appeared, mourning ends', { petId });
+    }
+  }
+
+  private async attendAll(status: StatusSnapshot, source: 'event' | 'round'): Promise<void> {
+    const state = { asleep: status.asleep, emergency: inEmergency(status) };
+    for (const n of needsFromStatus(status)) {
+      await this.attend(status.petId, n.need, n.severity, source, undefined, undefined, state);
     }
   }
 
@@ -168,11 +217,13 @@ export class CareBridge {
     source: 'event' | 'round',
     needEventId: string | undefined,
     needAt: number | undefined,
+    state: { asleep: boolean; emergency: boolean },
   ): Promise<void> {
     const { cfg, brain, stats, transport, topics, log } = this.d;
     if (!cfg.careEnabled) return;
+    if (stats.getMourning()?.petId === petId) return; // he is gone: no more care
     const now = this.d.now();
-    const decision = brain.decide(petId, need, severity, now, source);
+    const decision = brain.decide(petId, need, severity, now, source, state);
     if (!decision) return;
 
     const req: CareRequest = {
@@ -197,9 +248,7 @@ export class CareBridge {
   async rounds(): Promise<void> {
     if (!this.connected) return;
     const status = this.d.stats.getStatus();
-    if (!status || status.stage === 'DEAD') return;
-    for (const n of needsFromStatus(status)) {
-      await this.attend(status.petId, n.need, n.severity, 'round', undefined, undefined);
-    }
+    if (!status || status.stage === 'DEAD' || this.d.stats.getMourning()?.petId === status.petId) return;
+    await this.attendAll(status, 'round');
   }
 }

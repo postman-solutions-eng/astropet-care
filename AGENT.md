@@ -31,7 +31,13 @@ directly: they talk over Kafka.
 | `egbert` / `status` | how Egbert is doing, as far as Carebert knows |
 | `needs` | what Egbert needs right now and what Carebert will do about it |
 | `last` | the latest care actions and their outcomes |
+| `mourning` / `lessons` | after Egbert has died: that Carebert has stopped caring, and what its own numbers say it should do differently |
 | `duties` | what Carebert takes care of, and the rules |
+
+## Sleep, emergencies and death
+
+- A sleeping Egbert refuses all care except the lights. Carebert leaves him alone while he sleeps, dims a light he left on (`sleepy`), and in an emergency (sick, starving, very dirty) sends `lights_on` first. Egbert wakes for a while, and Carebert treats him as soon as the wake-up is confirmed.
+- When Egbert dies (a `dead` need, or the end of his status record) Carebert stops all care, shows that it is mourning in `status`, and writes down lessons computed from its own records. A newly hatched pet ends the mourning.
 
 ## Limitations
 

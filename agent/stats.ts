@@ -4,6 +4,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 
+import type { Mourning, PetFacts } from './mourning.ts';
 import type { CareAction, CareResult, NeedEvent, NeedKind, StatusSnapshot } from './kafka/contract.ts';
 
 export interface ActionRow {
@@ -113,6 +114,48 @@ export class Stats {
   getMeta(key: string): string | undefined {
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
     return row?.value;
+  }
+
+  // --- mourning ---------------------------------------------------------------
+
+  setMourning(m: Mourning | null): void {
+    if (m === null) this.db.prepare("DELETE FROM meta WHERE key = 'mourning'").run();
+    else this.setMeta('mourning', JSON.stringify(m));
+  }
+
+  getMourning(): Mourning | null {
+    const raw = this.getMeta('mourning');
+    return raw ? (JSON.parse(raw) as Mourning) : null;
+  }
+
+  // When the pet's death was announced, if we saw it.
+  deadNeedAt(petId: string): number | null {
+    const row = this.db.prepare("SELECT MIN(at) AS at FROM need_seen WHERE pet_id = ? AND need = 'dead'").get(petId) as { at: number | null };
+    return row.at ?? null;
+  }
+
+  // What my own records say about the care I gave this pet.
+  petFacts(petId: string, diedAt: number): PetFacts {
+    const n = (sql: string, ...p: (string | number)[]): number =>
+      Number((this.db.prepare(sql).get(...p) as { c: number | null }).c ?? 0);
+    // The illness that preceded the death began with the first sick notice after the
+    // last time medicine worked (earlier illnesses were cured).
+    const cured = n("SELECT MAX(sent_at) AS c FROM care_action WHERE pet_id = ? AND action = 'medicine' AND applied = 1 AND outcome = 'OK'", petId);
+    const sick = this.db.prepare("SELECT MIN(at) AS at FROM need_seen WHERE pet_id = ? AND need = 'sick' AND at > ?").get(petId, cured) as { at: number | null };
+    const sinceSick = sick.at ?? diedAt + 1;
+    return {
+      actionsSent: n('SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND sent_at <= ?', petId, diedAt),
+      helped: n("SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND applied = 1 AND outcome = 'OK'", petId),
+      refusedAsleep: n("SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND outcome = 'IGNORED' AND sent_at <= ?", petId, diedAt),
+      wakeUpsSent: n("SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND action = 'lights_on' AND reason LIKE 'emergency wake-up%'", petId),
+      wakeUpsWorked: n("SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND action = 'lights_on' AND reason LIKE 'emergency wake-up%' AND applied = 1", petId),
+      // Medicine counts only from the onset of the illness that came before the death.
+      medicineSent: n("SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND action = 'medicine' AND sent_at >= ? AND sent_at <= ?", petId, sinceSick, diedAt),
+      medicineApplied: n("SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND action = 'medicine' AND applied = 1 AND outcome = 'OK' AND sent_at >= ?", petId, sinceSick),
+      sentAfterDeath: n('SELECT COUNT(*) AS c FROM care_action WHERE pet_id = ? AND sent_at > ?', petId, diedAt),
+      firstSickAt: sick.at ?? null,
+      diedAt,
+    };
   }
 
   // The latest thing Egbert said about a need, if he said anything.

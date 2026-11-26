@@ -13,7 +13,7 @@ export const HELP = [
   '• `stats` — how many needs I saw, what I did about them, how fast',
   '• `egbert` / `status` — how Egbert is doing, as far as I know',
   '• `needs` — what Egbert needs right now',
-  '• `last` — my most recent care actions and how they went',
+  '• `mourning` / `lessons` — when Egbert has died: how I am, and what I would do differently\n• `last` — my most recent care actions and how they went',
   '• `duties` / `what do you do` — what I take care of and how',
   '• `help` — this list',
 ].join('\n');
@@ -47,6 +47,8 @@ export class CareChat {
   handle(text: string): string {
     const t = ` ${text.trim().toLowerCase()} `;
     const has = (...w: string[]) => w.some((x) => t.includes(x));
+    if (has('mourn', 'lesson', 'reflect', 'grief', 'learn', 'sorry', 'what went wrong')) return this.mourningText();
+    if (has('status', 'how is', "how's")) return this.statusText();
     if (has('stat', 'numbers', 'how many', 'how fast', 'how well')) return this.statsText();
     if (has(' needs', 'need right now', 'what does egbert need', 'open need')) return this.needsText();
     if (has('last', 'recent', 'history', 'what did you do')) return this.lastText();
@@ -83,9 +85,24 @@ export class CareChat {
   private statusText(): string {
     const s = this.stats.getStatus();
     if (!s) return `I have not heard from Egbert yet.${this.connectionNote()}`;
+    if (this.stats.getMourning()?.petId === s.petId) return `${this.mourningText()}${this.connectionNote()}`;
     const plea = this.stats.latestPlea();
     const said = plea ? `\nLast thing he said (${plea.need}, ${ago((this.info.now ?? Date.now)() - plea.at)}): “${plea.plea}”` : '';
     return `${this.statusCard(s)}${said}${this.connectionNote()}`;
+  }
+
+  // Shown instead of the status card while the pet is dead.
+  private mourningText(): string {
+    const m = this.stats.getMourning();
+    if (!m) return 'I am not mourning anyone. As far as I know, the pet is alive.';
+    const when = ago((this.info.now ?? Date.now)() - m.diedAt);
+    return [
+      `🕯 **I am mourning ${m.name}** (generation ${m.generation}), who died ${when}.`,
+      'I have stopped sending care. I will start again when a new egg hatches.',
+      '',
+      'What I take away from it:',
+      ...m.lessons.map((l) => `• ${l}`),
+    ].join('\n');
   }
 
   private statusCard(s: StatusSnapshot): string {
@@ -100,6 +117,7 @@ export class CareChat {
   private needsText(): string {
     const s = this.stats.getStatus();
     if (!s) return `I have not heard from Egbert yet.${this.connectionNote()}`;
+    if (this.stats.getMourning()?.petId === s.petId) return `${s.name} needs nothing any more. I am mourning him; ask me \`lessons\`.`;
     const needs = needsFromStatus(s);
     if (needs.length === 0) return `${s.name} needs nothing right now.`;
     return [
@@ -131,6 +149,8 @@ export class CareChat {
       'answer with care on `carebert.care`, and read his replies on `egbert.care-results`.',
       '',
       rules,
+      '',
+      `While he sleeps I leave him alone, except to dim a light he left on, or, if he is in real trouble (sick, starving, very dirty), to switch the light ON so he wakes and I can treat him.`,
       '',
       `I wait ${this.info.careEnabled ? 'a short cooldown' : '(care is switched off)'} before trying the same need again, and I walk the rounds regularly to catch anything I missed.`,
     ].join('\n');

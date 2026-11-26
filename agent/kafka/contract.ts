@@ -127,6 +127,12 @@ export function parseResult(v: unknown): CareResult | null {
   return v as unknown as CareResult;
 }
 
+// Trouble that cannot wait for morning. These are Egbert's own severity-3 cases
+// (sick, starving, very dirty); lights on wakes him only for these.
+export function inEmergency(s: { stage: string; sick: boolean; hunger: number; poop: number }): boolean {
+  return s.stage !== 'DEAD' && s.stage !== 'EGG' && (s.sick || s.hunger === 0 || s.poop >= 4);
+}
+
 // The needs a status snapshot implies (the same rules Egbert uses to publish
 // them), used for rounds when no fresh need event arrived.
 export function needsFromStatus(s: StatusSnapshot): { need: NeedKind; severity: 1 | 2 | 3 }[] {

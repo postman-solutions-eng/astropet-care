@@ -295,3 +295,110 @@ test('chat reports statistics from the database, and helps when it does not unde
     await h.cleanup();
   }
 });
+
+// --- sleeping, emergencies, death ---------------------------------------------
+
+const resultFor = (over: Record<string, unknown>) => ({
+  actionId: 'x', petId: 'p1', action: 'medicine', applied: true, outcome: 'OK',
+  pet: { stage: 'ADULT', hunger: 3, happiness: 3, poop: 0, sick: true, asleep: false, lightOn: true },
+  at: new Date(T0).toISOString(),
+  ...over,
+});
+
+test('a sleeping pet in an emergency is woken with the light, not offered medicine it must refuse', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.needs, need({ eventId: 'b', need: 'bored', severity: 3, asleep: true, lightOn: false, sick: true, stage: 'ADULT' }));
+    await h.deliver(topics.needs, need({ eventId: 's', need: 'sick', severity: 3, asleep: true, lightOn: false, sick: true, stage: 'ADULT' }));
+    await h.deliver(topics.needs, need({ eventId: 'z', need: 'sleepy', severity: 1, asleep: true, lightOn: true, sick: true, stage: 'ADULT' }));
+    const sent = h.transport.sent.map((s) => JSON.parse(s.value));
+    assert.deepEqual(sent.map((c) => c.action), ['lights_on'], 'one wake-up; no snack, no medicine, no lights_off');
+    assert.match(sent[0].reason, /emergency wake-up: sick/);
+    assert.equal(sent[0].needEventId, 's');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('once the wake-up worked, the treatment follows straight away', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, status({ stage: 'ADULT', sick: true, asleep: true, lightOn: false }));
+    await h.deliver(topics.needs, need({ need: 'sick', severity: 3, asleep: true, sick: true, stage: 'ADULT' }));
+    assert.equal(h.transport.sent.length, 1);
+    await h.deliver(topics.results, resultFor({ actionId: 'act-1', action: 'lights_on' }));
+    const actions = h.transport.sent.map((s) => s.headers!.action);
+    assert.deepEqual(actions, ['lights_on', 'medicine']);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a sleeping pet that is merely bored or hungry is left to sleep; a sleepy one gets its light dimmed', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.needs, need({ eventId: 'b', need: 'bored', severity: 3, asleep: true, stage: 'ADULT' }));
+    await h.deliver(topics.needs, need({ eventId: 'h', need: 'hungry', severity: 2, asleep: true, stage: 'ADULT', hearts: { hunger: 1, happiness: 3 } }));
+    assert.equal(h.transport.sent.length, 0);
+    await h.deliver(topics.needs, need({ eventId: 'z', need: 'sleepy', severity: 1, asleep: true, lightOn: true, stage: 'ADULT' }));
+    assert.deepEqual(h.transport.sent.map((s) => s.headers!.action), ['lights_off']);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('when the pet dies Carebert stops caring, mourns, and learns from its own numbers', async () => {
+  const h = await harness();
+  try {
+    // Medicine bounced off a sick pet five times (the result says he was asleep) before he died.
+    await h.deliver(topics.status, status({ stage: 'ADULT', sick: true, asleep: false }));
+    await h.deliver(topics.needs, need({ eventId: 's', need: 'sick', severity: 3, sick: true, asleep: false, stage: 'ADULT' }));
+    for (let i = 0; i < 5; i++) {
+      h.advance(60_000);
+      await h.bridge.rounds();
+      await h.deliver(topics.results, resultFor({ actionId: `act-${i + 2}`, applied: false, outcome: 'IGNORED' }));
+    }
+    const before = h.transport.sent.length;
+    assert.ok(before >= 2);
+
+    h.advance(60_000);
+    await h.deliver(topics.needs, need({ eventId: 'dead', need: 'dead', severity: 3, stage: 'DEAD', at: new Date(T0 + 6 * 60_000).toISOString() }));
+    const m = h.stats.getMourning();
+    assert.equal(m?.petId, 'p1');
+    assert.ok(m!.lessons.some((l) => /never tried to wake him/.test(l)));
+    assert.ok(m!.lessons.some((l) => /none of my \d+ medicine/.test(l)));
+
+    // No care, neither from rounds nor from late events, and the tombstone changes nothing.
+    h.advance(10 * 60_000);
+    await h.bridge.rounds();
+    await h.deliver(topics.needs, need({ eventId: 'late', need: 'hungry', severity: 3, at: new Date(T0 + 11 * 60_000).toISOString() }));
+    await h.deliver(topics.status, null);
+    assert.equal(h.transport.sent.length, before);
+
+    const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0 + 20 * 60_000 });
+    assert.match(chat.handle('status'), /mourning \*\*?Egbert|mourning Egbert/);
+    assert.match(chat.handle('what did you learn'), /switch the light on first/);
+    assert.match(chat.handle('needs'), /needs nothing any more/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('the end of the status record alone is enough to start mourning, and a new pet ends it', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, status());
+    await h.deliver(topics.status, null);
+    assert.equal(h.stats.getMourning()?.name, 'Egbert');
+    // replaying the same pet's snapshot at startup does not end it
+    await h.deliver(topics.status, status());
+    assert.equal(h.stats.getMourning()?.petId, 'p1');
+    // a new egg hatches
+    await h.deliver(topics.status, status({ petId: 'p2', generation: 2, stage: 'EGG' }));
+    assert.equal(h.stats.getMourning(), null);
+    await h.deliver(topics.needs, need({ petId: 'p2', eventId: 'n1', need: 'hungry', severity: 3, generation: 2 }));
+    assert.equal(h.transport.sent.length, 1, 'care resumes for the new pet');
+  } finally {
+    await h.cleanup();
+  }
+});
