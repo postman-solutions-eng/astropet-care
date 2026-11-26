@@ -143,6 +143,7 @@ export class CareBridge {
       }
       await this.attend(need.petId, need.need, need.severity, 'event', need.eventId, Date.parse(need.at), {
         asleep: need.asleep,
+        sick: need.sick,
         emergency: inEmergency({ stage: need.stage, sick: need.sick, hunger: need.hearts.hunger, poop: need.poop }),
       });
       return;
@@ -219,7 +220,7 @@ export class CareBridge {
   }
 
   private async attendAll(status: StatusSnapshot, source: 'event' | 'round'): Promise<void> {
-    const state = { asleep: status.asleep, emergency: inEmergency(status) };
+    const state = { asleep: status.asleep, sick: status.sick, emergency: inEmergency(status) };
     for (const n of needsFromStatus(status)) {
       await this.attend(status.petId, n.need, n.severity, source, undefined, undefined, state);
     }
@@ -233,7 +234,7 @@ export class CareBridge {
     source: 'event' | 'round',
     needEventId: string | undefined,
     needAt: number | undefined,
-    state: { asleep: boolean; emergency: boolean },
+    state: { asleep: boolean; emergency: boolean; sick?: boolean },
   ): Promise<void> {
     const { cfg, brain, stats, transport, topics, log } = this.d;
     if (!cfg.careEnabled) return;

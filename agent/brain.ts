@@ -6,7 +6,7 @@ import type { CareAction, NeedKind } from './kafka/contract.ts';
 // What each need calls for. Dead pets cannot be cared for.
 export const ACTION_FOR_NEED: Record<NeedKind, CareAction | null> = {
   hungry: 'feed',
-  bored: 'snack', // a treat lifts happiness; the guessing game is chat-only
+  bored: 'play', // a round of play lifts happiness and burns weight; a sick pet gets a snack instead
   dirty: 'clean',
   sick: 'medicine',
   sleepy: 'lights_off',
@@ -40,7 +40,7 @@ export class Brain {
     severity: number,
     now: number,
     source: 'event' | 'round',
-    state: { asleep: boolean; emergency: boolean } = { asleep: false, emergency: false },
+    state: { asleep: boolean; emergency: boolean; sick?: boolean } = { asleep: false, emergency: false },
   ): Decision | null {
     let action = ACTION_FOR_NEED[need];
     let slot: string = need;
@@ -54,6 +54,7 @@ export class Brain {
         return null; // let him sleep; it would only be refused
       }
     }
+    if (action === 'play' && state.sick) action = 'snack'; // a sick pet cannot play
     if (action === null) return null;
     const key = `${petId}:${slot}`;
     const last = this.lastTried.get(key);

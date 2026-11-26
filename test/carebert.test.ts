@@ -126,18 +126,23 @@ async function harness(over: Partial<Config> = {}) {
 
 test('every need but death has an answer', () => {
   assert.equal(ACTION_FOR_NEED.hungry, 'feed');
-  assert.equal(ACTION_FOR_NEED.bored, 'snack');
+  assert.equal(ACTION_FOR_NEED.bored, 'play');
   assert.equal(ACTION_FOR_NEED.dirty, 'clean');
   assert.equal(ACTION_FOR_NEED.sick, 'medicine');
   assert.equal(ACTION_FOR_NEED.sleepy, 'lights_off');
   assert.equal(ACTION_FOR_NEED.dead, null);
 });
 
+test('a sick pet is offered a snack, not a game', () => {
+  const b = new Brain(30_000);
+  assert.equal(b.decide('p1', 'bored', 1, T0, 'event', { asleep: false, emergency: false, sick: true })?.action, 'snack');
+});
+
 test('the brain waits out its cooldown per pet and need, and forgets a pet on request', () => {
   const b = new Brain(30_000);
   assert.equal(b.decide('p1', 'hungry', 2, T0, 'event')?.action, 'feed');
   assert.equal(b.decide('p1', 'hungry', 2, T0 + 10_000, 'event'), null, 'too soon');
-  assert.equal(b.decide('p1', 'bored', 1, T0 + 10_000, 'event')?.action, 'snack', 'another need is independent');
+  assert.equal(b.decide('p1', 'bored', 1, T0 + 10_000, 'event')?.action, 'play', 'another need is independent');
   assert.equal(b.decide('p1', 'hungry', 3, T0 + 31_000, 'round')?.action, 'feed', 'after the cooldown');
   assert.equal(b.decide('p1', 'dead', 3, T0, 'event'), null, 'nothing to do for the dead');
   b.forgetPet('p1');

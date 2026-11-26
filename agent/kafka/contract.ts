@@ -60,6 +60,7 @@ export interface StatusSnapshot {
 export type CareAction =
   | 'feed'
   | 'snack'
+  | 'play'
   | 'clean'
   | 'medicine'
   | 'praise'
