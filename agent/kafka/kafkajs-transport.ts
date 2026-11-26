@@ -36,7 +36,7 @@ export class KafkaJsTransport implements KafkaTransport {
     await this.producer.connect();
   }
 
-  async ensureTopics(names: string[]): Promise<void> {
+  async ensureTopics(names: string[], partitions: number): Promise<void> {
     const admin = this.kafka.admin();
     await admin.connect();
     try {
@@ -44,24 +44,32 @@ export class KafkaJsTransport implements KafkaTransport {
         waitForLeaders: true,
         topics: names.map((topic) => ({
           topic,
-          numPartitions: 1,
+          numPartitions: partitions,
           replicationFactor: this.cfg.replicationFactor,
           configEntries: [{ name: 'retention.ms', value: String(72 * 3600 * 1000) }],
         })),
       });
+      // A topic that already exists keeps its partition count; grow it to the fleet size (never shrinks).
+      const meta = await admin.fetchTopicMetadata({ topics: names });
+      const grow = meta.topics.filter((x) => x.partitions.length < partitions).map((x) => ({ topic: x.name, count: partitions }));
+      if (grow.length > 0) await admin.createPartitions({ topicPartitions: grow });
     } finally {
       await admin.disconnect();
     }
   }
 
-  async send(topic: string, key: string, value: string, headers?: Record<string, string>): Promise<void> {
+  async send(topic: string, key: string, value: string, headers?: Record<string, string>, partition?: number): Promise<void> {
     if (!this.producer) throw new Error('producer not connected');
-    await this.producer.send({ topic, acks: -1, messages: [{ key, value, headers }] });
+    await this.producer.send({
+      topic,
+      acks: -1,
+      messages: [{ key, value, headers, ...(partition !== undefined ? { partition } : {}) }],
+    });
   }
 
   async subscribe(
     topics: { topic: string; fromBeginning: boolean }[],
-    onMessage: (topic: string, value: string | null) => Promise<void>,
+    onMessage: (topic: string, value: string | null, key: string | null) => Promise<void>,
   ): Promise<void> {
     this.consumer = this.kafka.consumer({ groupId: this.cfg.groupId });
     await this.consumer.connect();
@@ -69,7 +77,7 @@ export class KafkaJsTransport implements KafkaTransport {
     await this.consumer.run({
       eachMessage: async ({ topic, message }) => {
         try {
-          await onMessage(topic, message.value ? message.value.toString('utf8') : null);
+          await onMessage(topic, message.value ? message.value.toString('utf8') : null, message.key ? message.key.toString('utf8') : null);
         } catch (err) {
           this.log.error('message handler failed', { topic, err: String(err) });
         }

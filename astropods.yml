@@ -40,6 +40,14 @@ agent:
       datatype: string
       default: carebert-watchers
       description: Consumer group for the needs, status and results topics.
+    - name: KAFKA_PARTITIONS
+      datatype: number
+      default: "16"
+      description: Partitions per topic, one per pet in the fleet. Must match Egbert's; topics with fewer are grown at startup (never shrunk).
+    - name: MAX_CARE_PER_ROUND
+      datatype: number
+      default: "12"
+      description: Triage cap. A round sends at most this many care actions, emergencies and the worst needs first; the rest wait for the next round.
     - name: CARE_COOLDOWN_MS
       datatype: number
       default: "30000"

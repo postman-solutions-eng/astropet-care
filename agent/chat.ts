@@ -3,19 +3,20 @@
 
 import type { Stats } from './stats.ts';
 import type { StatusSnapshot } from './kafka/contract.ts';
-import { needsFromStatus } from './kafka/contract.ts';
+import { needsFromStatus, slotOf } from './kafka/contract.ts';
 import { ACTION_FOR_NEED } from './brain.ts';
 import type { CareVoice, Topic } from './voice.ts';
 
 export const HELP = [
-  "I'm Carebert. I look after Egbert, a virtual pet, and I talk to him over Kafka.",
+  "I'm Carebert. I look after Egbert and his brothers and sisters, virtual pets, and I talk to them over Kafka.",
   '',
-  'Ask me:',
+  'Ask me (add a pet\'s name to ask about just that pet):',
   '',
-  '- `stats` — how many needs I saw, what I did about them, how fast',
-  '- `egbert` / `status` — how Egbert is doing, as far as I know',
-  '- `needs` — what Egbert needs right now',
-  '- `mourning` / `lessons` — when Egbert has died: how I am, and what I would do differently',
+  '- `fleet` — everyone I look after, on one board',
+  '- `stats` — how many needs I saw, what I did about them, how fast, and for whom',
+  '- `status` — how the pets are doing, as far as I know',
+  '- `needs` — what they need right now',
+  '- `mourning` / `lessons` — when a pet has died: how I am, and what I would do differently',
   '- `last` — my most recent care actions and how they went',
   '- `duties` / `what do you do` — what I take care of and how',
   '- `help` — this list',
@@ -56,17 +57,19 @@ export class CareChat {
     if (has('duties', 'what do you do', 'what do you take care', 'take care of', 'how do you', 'rules')) return this.dutiesText();
     let topic: Topic;
     let body: string;
-    if (has('mourn', 'lesson', 'reflect', 'grief', 'learn', 'sorry', 'what went wrong')) [topic, body] = ['mourning', this.mourningText()];
-    else if (has('status', 'how is', "how's")) [topic, body] = ['status', this.statusText()];
+    const pet = this.named(t);
+    if (has('fleet', 'everyone', 'all pets', 'all of them', 'board', 'siblings', 'brothers', 'family')) [topic, body] = ['status', this.fleetText()];
+    else if (has('mourn', 'lesson', 'reflect', 'grief', 'learn', 'sorry', 'what went wrong')) [topic, body] = ['mourning', this.mourningText(pet)];
+    else if (has('status', 'how is', "how's")) [topic, body] = ['status', this.statusText(pet)];
     else if (has('stat', 'numbers', 'how many', 'how fast', 'how well')) [topic, body] = ['stats', this.statsText()];
-    else if (has(' needs', 'need right now', 'what does egbert need', 'open need')) [topic, body] = ['needs', this.needsText()];
-    else if (has('last', 'recent', 'history', 'what did you do')) [topic, body] = ['last', this.lastText()];
-    else if (has('egbert', ' pet', ' now', ' today', ' doing')) [topic, body] = ['status', this.statusText()];
+    else if (has(' needs', 'need right now', 'what does egbert need', 'open need') || (pet && has(' need '))) [topic, body] = ['needs', this.needsText(pet)];
+    else if (has('last', 'recent', 'history', 'what did you do')) [topic, body] = ['last', this.lastText(pet)];
+    else if (pet || has('egbert', ' pet', ' now', ' today', ' doing')) [topic, body] = ['status', this.statusText(pet)];
     else {
       // Free talk: with a voice Carebert answers in his own words and shows the status;
       // without one he shows the help list.
       const said = await this.voiced('talk', text);
-      return said ? `${said}\n\n${this.statusText()}` : HELP;
+      return said ? `${said}\n\n${this.statusText(null)}` : HELP;
     }
     const said = await this.voiced(topicHint ?? topic, text);
     return said ? `${said}\n\n${body}` : body;
@@ -82,32 +85,60 @@ export class CareChat {
     }
   }
 
+  // The pets as they are now: for each slot, the one that lives there (the highest generation).
+  private current(): StatusSnapshot[] {
+    const bySlot = new Map<number, StatusSnapshot>();
+    for (const s of this.stats.allStatuses()) {
+      const have = bySlot.get(slotOf(s));
+      if (!have || s.generation > have.generation) bySlot.set(slotOf(s), s);
+    }
+    return [...bySlot.values()].sort((a, b) => slotOf(a) - slotOf(b));
+  }
+
+  // The pet the text names, if any (names are matched whole-word, case-insensitively).
+  private named(t: string): StatusSnapshot | null {
+    for (const s of this.current()) {
+      if (new RegExp(`\\b${s.name.toLowerCase().replace(/[^a-z0-9]/g, '')}\\b`).test(t.replace(/[^a-z0-9\s]/g, ''))) return s;
+    }
+    return null;
+  }
+
+  private line(s: StatusSnapshot, now: number): string {
+    const m = this.stats.getMourning(s.petId);
+    if (m) return `${s.name} (slot ${slotOf(s)}, generation ${s.generation}): DIED ${ago(now - m.diedAt)}; I am mourning and send no care`;
+    const needs = needsFromStatus(s).map((n) => n.need);
+    return (
+      `${s.name} (slot ${slotOf(s)}, generation ${s.generation}, last heard ${ago(now - Date.parse(s.at))}): ${s.stage.toLowerCase()}, ` +
+      `hunger ${s.hunger}/4, happiness ${s.happiness}/4, poop ${s.poop}, ${s.sick ? 'sick' : 'not sick'}, ${s.asleep ? 'asleep' : 'awake'}` +
+      `${needs.length ? `; needs: ${needs.join(', ')}` : '; needs nothing'}`
+    );
+  }
+
   // Everything the voice may rely on, as plain lines from the database.
   private facts(): string {
     const now = (this.info.now ?? Date.now)();
     const lines: string[] = [];
-    const s = this.stats.getStatus();
-    const m = this.stats.getMourning();
-    if (s) {
-      lines.push(
-        `EGBERT (last heard ${ago(now - Date.parse(s.at))}): ${s.stage.toLowerCase()}, generation ${s.generation}, hunger ${s.hunger}/4, happiness ${s.happiness}/4, ` +
-          `poop ${s.poop}, ${s.sick ? 'sick' : 'not sick'}, ${s.asleep ? 'asleep' : 'awake'}`,
-      );
-    } else {
-      lines.push('EGBERT: I have not heard from him yet.');
+    const pets = this.current();
+    if (pets.length === 0) lines.push('MY PETS: I have not heard from any of them yet.');
+    else {
+      lines.push(`MY PETS (${pets.length}):`);
+      for (const s of pets) lines.push(`- ${this.line(s, now)}`);
     }
-    if (m) {
-      lines.push(`HE HAS DIED: ${m.name} (generation ${m.generation}) died ${ago(now - m.diedAt)}. I have stopped sending care and am mourning.`);
-      lines.push(`MY LESSONS: ${m.lessons.join(' ')}`);
+    for (const m of this.stats.allMourning()) {
+      lines.push(`MOURNING ${m.name} (generation ${m.generation}). MY LESSONS: ${m.lessons.join(' ')}`);
     }
     const sum = this.stats.summary();
     lines.push(`MY WORK: ${sum.needsSeen} needs seen, ${sum.actionsSent} care actions sent, ${sum.helped} clearly helped.`);
     const plea = this.stats.latestPlea();
-    if (plea) lines.push(`HIS LAST WORDS ABOUT A NEED (${plea.need}): "${plea.plea}"`);
+    if (plea) lines.push(`THE LAST WORDS ABOUT A NEED (${plea.need}): "${plea.plea}"`);
     const recent = this.stats.recentActions(3).map((r) => `${r.action} for ${r.need} -> ${r.outcome ?? 'no answer yet'}`);
     if (recent.length) lines.push(`MY LATEST ACTIONS: ${recent.join('; ')}`);
     if (!this.info.kafkaConnected()) lines.push('I am not connected to Kafka at the moment.');
     return lines.join('\n');
+  }
+
+  private nameOf(petId: string): string {
+    return this.stats.getStatus(petId)?.name ?? petId.slice(0, 8);
   }
 
   private statsText(): string {
@@ -126,72 +157,114 @@ export class CareChat {
       `- Needs I have seen: ${s.needsSeen}`,
       `- Care actions sent: ${s.actionsSent} (${list(s.byAction)})`,
       `- For which needs: ${list(s.byNeed)}`,
-      `- Answers from Egbert: ${s.resultsReceived} of ${s.actionsSent}, outcomes: ${list(s.byOutcome)}`,
+      `- Answers from the pets: ${s.resultsReceived} of ${s.actionsSent}, outcomes: ${list(s.byOutcome)}`,
       `- Actions that clearly helped (outcome OK): ${s.helped}`,
       `- Average reaction time, need announced to care sent: ${dur(s.avgReactionMs)}`,
-      `- Average round trip, care sent to Egbert's answer: ${dur(s.avgRoundTripMs)}`,
+      `- Average round trip, care sent to the pet's answer: ${dur(s.avgRoundTripMs)}`,
+      this.perPet(),
       this.connectionNote().trim(),
     ]
       .filter(Boolean)
       .join('\n');
   }
 
-  private statusText(): string {
-    const s = this.stats.getStatus();
-    if (!s) return `I have not heard from Egbert yet.${this.connectionNote()}`;
-    if (this.stats.getMourning()?.petId === s.petId) return `${this.mourningText()}${this.connectionNote()}`;
-    const plea = this.stats.latestPlea();
-    const said = plea ? `\n\nLast thing he said (${plea.need}, ${ago((this.info.now ?? Date.now)() - plea.at)}): “${plea.plea}”` : '';
+  private perPet(): string {
+    const rows = this.stats.carePerPet();
+    if (rows.length <= 1) return '';
+    return `- Care per pet: ${rows.map((r) => `${this.nameOf(r.petId)} ${r.sent} sent, ${r.helped} helped`).join('; ')}`;
+  }
+
+  // The whole fleet on one board.
+  private fleetText(): string {
+    const pets = this.current();
+    if (pets.length === 0) return `I have not heard from any pet yet.${this.connectionNote()}`;
+    const now = (this.info.now ?? Date.now)();
+    const mourned = pets.filter((p) => this.stats.getMourning(p.petId)).length;
+    const needy = pets.filter((p) => !this.stats.getMourning(p.petId) && needsFromStatus(p).length > 0).length;
+    return [
+      `**The fleet** — ${pets.length} pet${pets.length === 1 ? '' : 's'}, ${needy} needing care${mourned ? `, ${mourned} mourned` : ''}`,
+      '',
+      ...pets.map((s) => {
+        if (this.stats.getMourning(s.petId)) return `- 🕯 **${s.name}** · slot ${slotOf(s)} · died ${ago(now - (this.stats.getMourning(s.petId)?.diedAt ?? now))}`;
+        const needs = needsFromStatus(s).map((n) => n.need);
+        const flags = [s.sick ? 'sick' : null, s.asleep ? 'asleep' : null].filter(Boolean).join(', ');
+        return `- **${s.name}** · slot ${slotOf(s)} · ${s.stage.toLowerCase()} · hunger ${hearts(s.hunger)} · fun ${hearts(s.happiness)}${flags ? ` · ${flags}` : ''} · ${needs.length ? `needs ${needs.join(', ')}` : 'content'}`;
+      }),
+    ].join('\n') + this.connectionNote();
+  }
+
+  private statusText(pet: StatusSnapshot | null = null): string {
+    const pets = this.current();
+    if (pets.length === 0) return `I have not heard from any pet yet.${this.connectionNote()}`;
+    // With several pets and no name, show the board; with one pet, his card.
+    if (!pet && pets.length > 1) return this.fleetText();
+    const s = pet ?? pets[0]!;
+    if (this.stats.getMourning(s.petId)) return `${this.mourningText(s)}${this.connectionNote()}`;
+    const plea = this.stats.latestPlea(s.petId);
+    const said = plea ? `\n\nLast thing ${s.name} said (${plea.need}, ${ago((this.info.now ?? Date.now)() - plea.at)}): “${plea.plea}”` : '';
     return `${this.statusCard(s)}${said}${this.connectionNote()}`;
   }
 
-  // Shown instead of the status card while the pet is dead.
-  private mourningText(): string {
-    const m = this.stats.getMourning();
-    if (!m) return 'I am not mourning anyone. As far as I know, the pet is alive.';
-    const when = ago((this.info.now ?? Date.now)() - m.diedAt);
-    return [
-      `🕯 **I am mourning ${m.name}** (generation ${m.generation}), who died ${when}.`,
-      '',
-      'I have stopped sending care. I will start again when a new egg hatches.',
-      '',
-      'What I take away from it:',
-      ...m.lessons.map((l) => `- ${l}`),
-    ].join('\n');
+  // Mourning of one pet, or of everyone I am mourning.
+  private mourningText(pet: StatusSnapshot | null = null): string {
+    const all = pet ? [this.stats.getMourning(pet.petId)].filter((m): m is NonNullable<typeof m> => m !== null) : this.stats.allMourning();
+    if (all.length === 0) return pet ? `I am not mourning ${pet.name}; as far as I know he is alive.` : 'I am not mourning anyone. As far as I know, the pets are alive.';
+    const now = (this.info.now ?? Date.now)();
+    return all
+      .map((m) =>
+        [
+          `🕯 **I am mourning ${m.name}** (generation ${m.generation}, slot ${m.slot}), who died ${ago(now - m.diedAt)}.`,
+          '',
+          'I have stopped sending care to him. I will start again when a new egg hatches in his place.',
+          '',
+          'What I take away from it:',
+          ...m.lessons.map((l) => `- ${l}`),
+        ].join('\n'),
+      )
+      .join('\n\n');
   }
 
   private statusCard(s: StatusSnapshot): string {
     const age = ago((this.info.now ?? Date.now)() - Date.parse(s.at));
     const flags = [s.sick ? 'sick' : null, s.asleep ? (s.lightOn ? 'asleep, light on' : 'asleep') : null].filter(Boolean).join(', ');
     return [
-      `**${s.name}** · generation ${s.generation} · ${s.stage.toLowerCase()}${s.breed ? ` (${s.breed})` : ''} — last heard ${age}`,
+      `**${s.name}** · generation ${s.generation} · slot ${slotOf(s)} · ${s.stage.toLowerCase()}${s.breed ? ` (${s.breed})` : ''} — last heard ${age}`,
       `hunger ${hearts(s.hunger)}  happiness ${hearts(s.happiness)}  poop ${s.poop}  weight ${s.weight}${flags ? `  [${flags}]` : ''}`,
     ].join('\n\n');
   }
 
-  private needsText(): string {
-    const s = this.stats.getStatus();
-    if (!s) return `I have not heard from Egbert yet.${this.connectionNote()}`;
-    if (this.stats.getMourning()?.petId === s.petId) return `${s.name} needs nothing any more. I am mourning him; ask me \`lessons\`.`;
-    const needs = needsFromStatus(s);
-    if (needs.length === 0) return `${s.name} needs nothing right now.`;
-    return [
-      `${s.name} needs:`,
-      '',
-      ...needs.map((n) => `- ${n.need} (severity ${n.severity}) — I answer with ${ACTION_FOR_NEED[n.need] ?? 'nothing, he has passed'}`),
-    ].join('\n');
+  private needsText(pet: StatusSnapshot | null = null): string {
+    const all = this.current();
+    if (!pet && all.length === 1) pet = all[0]!; // one pet: answer as for him
+    const pets = pet ? [pet] : all;
+    if (pets.length === 0) return `I have not heard from any pet yet.${this.connectionNote()}`;
+    const out: string[] = [];
+    for (const s of pets) {
+      if (this.stats.getMourning(s.petId)) {
+        if (pet) return `${s.name} needs nothing any more. I am mourning him; ask me \`lessons\`.`;
+        continue;
+      }
+      const needs = needsFromStatus(s);
+      if (needs.length === 0) {
+        if (pet) return `${s.name} needs nothing right now.`;
+        continue;
+      }
+      out.push(`${s.name} needs:`, '', ...needs.map((n) => `- ${n.need} (severity ${n.severity}) — I answer with ${ACTION_FOR_NEED[n.need] ?? 'nothing, he has passed'}`), '');
+    }
+    return out.length ? out.join('\n').trimEnd() : 'Nobody needs anything right now.';
   }
 
-  private lastText(): string {
-    const rows = this.stats.recentActions(8);
+  private lastText(pet: StatusSnapshot | null = null): string {
+    const rows = this.stats.recentActions(8, pet?.petId);
     if (rows.length === 0) return 'I have not sent any care yet.';
     const now = (this.info.now ?? Date.now)();
+    const many = this.current().length > 1; // name the pet only when there is more than one
     return [
       'My latest care actions:',
       '',
       ...rows.map(
         (r) =>
-          `- ${ago(now - r.sent_at)}: ${r.action} for ${r.need} → ${r.outcome ?? 'waiting for an answer'}${r.message ? ` — Egbert: “${r.message}”` : ''}`,
+          `- ${ago(now - r.sent_at)}: ${r.action} for ${many ? `${this.nameOf(r.pet_id)}'s ` : ''}${r.need} → ${r.outcome ?? 'waiting for an answer'}${r.message ? ` — ${this.nameOf(r.pet_id)}: “${r.message}”` : ''}`,
       ),
     ].join('\n');
   }
@@ -201,17 +274,17 @@ export class CareChat {
       .map(([need, action]) => `- ${need} → ${action ?? 'nothing I can do'}`)
       .join('\n');
     return [
-      'I look after Egbert and nobody else.',
-      'I listen to his needs on Kafka (`egbert.needs`), keep his latest status (`egbert.status`),',
-      'answer with care on `carebert.care`, and read his replies on `egbert.care-results`.',
+      'I look after Egbert and his brothers and sisters, and nobody else.',
+      'I listen to their needs on Kafka (`egbert.needs`), keep their latest status (`egbert.status`),',
+      'answer with care on `carebert.care` (to each pet\'s own partition, so only that pet reads it), and read their replies on `egbert.care-results`.',
       '',
       'What I do about each need:',
       '',
       rules,
       '',
-      `While he sleeps I leave him alone, except to dim a light he left on, or, if he is in real trouble (sick, starving, very dirty), to switch the light ON so he wakes and I can treat him.`,
+      `While a pet sleeps I leave him alone, except to dim a light he left on, or, if he is in real trouble (sick, starving, very dirty), to switch the light ON so he wakes and I can treat him.`,
       '',
-      `I wait ${this.info.careEnabled ? 'a short cooldown' : '(care is switched off)'} before trying the same need again, and I walk the rounds regularly to catch anything I missed.`,
+      `I wait ${this.info.careEnabled ? 'a short cooldown' : '(care is switched off)'} before trying the same need again, and I walk the rounds regularly to catch anything I missed, worst trouble first.`,
     ].join('\n');
   }
 

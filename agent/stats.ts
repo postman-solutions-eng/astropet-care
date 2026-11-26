@@ -5,6 +5,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 import type { Mourning, PetFacts } from './mourning.ts';
+import { slotOf } from './kafka/contract.ts';
 import type { CareAction, CareResult, NeedEvent, NeedKind, StatusSnapshot } from './kafka/contract.ts';
 
 export interface ActionRow {
@@ -51,7 +52,16 @@ export class Stats {
         outcome TEXT, applied INTEGER, result_at INTEGER, message TEXT
       );
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      -- The fleet: the latest status of every pet, and who is being mourned.
+      CREATE TABLE IF NOT EXISTS pet_status (
+        pet_id TEXT PRIMARY KEY, slot INTEGER NOT NULL, name TEXT NOT NULL, generation INTEGER NOT NULL,
+        json TEXT NOT NULL, seq INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mourning (
+        pet_id TEXT PRIMARY KEY, slot INTEGER NOT NULL, generation INTEGER NOT NULL, died_at INTEGER NOT NULL, json TEXT NOT NULL
+      );
     `);
+    this.migrateSinglePet();
     // A database created before Egbert's words were stored gets the columns now.
     for (const stmt of ['ALTER TABLE need_seen ADD COLUMN plea TEXT', 'ALTER TABLE care_action ADD COLUMN message TEXT']) {
       try {
@@ -59,6 +69,21 @@ export class Stats {
       } catch {
         /* the column already exists */
       }
+    }
+  }
+
+  // A database from before the fleet kept one status and one mourning in meta; move them over.
+  private migrateSinglePet(): void {
+    const status = this.getMeta('last_status');
+    if (status) {
+      this.setStatus(JSON.parse(status) as StatusSnapshot);
+      this.db.prepare("DELETE FROM meta WHERE key = 'last_status'").run();
+    }
+    const mourning = this.getMeta('mourning');
+    if (mourning) {
+      const old = JSON.parse(mourning) as Mourning;
+      this.setMourning({ ...old, slot: old.slot ?? 0 });
+      this.db.prepare("DELETE FROM meta WHERE key = 'mourning'").run();
     }
   }
 
@@ -98,13 +123,42 @@ export class Stats {
     return Number(res.changes) > 0;
   }
 
+  // --- the fleet ---------------------------------------------------------------
+
   setStatus(s: StatusSnapshot): void {
-    this.setMeta('last_status', JSON.stringify(s));
+    this.db
+      .prepare(
+        `INSERT INTO pet_status (pet_id, slot, name, generation, json, seq)
+         VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pet_status))
+         ON CONFLICT(pet_id) DO UPDATE SET slot = excluded.slot, name = excluded.name, generation = excluded.generation,
+           json = excluded.json, seq = excluded.seq`,
+      )
+      .run(s.petId, slotOf(s), s.name, s.generation, JSON.stringify(s));
   }
 
-  getStatus(): StatusSnapshot | null {
-    const raw = this.getMeta('last_status');
-    return raw ? (JSON.parse(raw) as StatusSnapshot) : null;
+  // One pet's latest status; without an id, the pet heard from most recently.
+  getStatus(petId?: string): StatusSnapshot | null {
+    const row = (
+      petId === undefined
+        ? this.db.prepare('SELECT json FROM pet_status ORDER BY seq DESC LIMIT 1').get()
+        : this.db.prepare('SELECT json FROM pet_status WHERE pet_id = ?').get(petId)
+    ) as { json: string } | undefined;
+    return row ? (JSON.parse(row.json) as StatusSnapshot) : null;
+  }
+
+  // Every pet I know, in slot order.
+  allStatuses(): StatusSnapshot[] {
+    return (this.db.prepare('SELECT json FROM pet_status ORDER BY slot, generation DESC, name').all() as { json: string }[]).map(
+      (r) => JSON.parse(r.json) as StatusSnapshot,
+    );
+  }
+
+  // The pet that lives in this slot now (the highest generation).
+  statusInSlot(slot: number): StatusSnapshot | null {
+    const row = this.db.prepare('SELECT json FROM pet_status WHERE slot = ? ORDER BY generation DESC, seq DESC LIMIT 1').get(slot) as
+      | { json: string }
+      | undefined;
+    return row ? (JSON.parse(row.json) as StatusSnapshot) : null;
   }
 
   setMeta(key: string, value: string): void {
@@ -118,14 +172,36 @@ export class Stats {
 
   // --- mourning ---------------------------------------------------------------
 
+  // Mourning is per pet. setMourning(null) clears everyone; clearMourning(petId) one pet.
   setMourning(m: Mourning | null): void {
-    if (m === null) this.db.prepare("DELETE FROM meta WHERE key = 'mourning'").run();
-    else this.setMeta('mourning', JSON.stringify(m));
+    if (m === null) {
+      this.db.prepare('DELETE FROM mourning').run();
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO mourning (pet_id, slot, generation, died_at, json) VALUES (?,?,?,?,?)
+         ON CONFLICT(pet_id) DO UPDATE SET slot = excluded.slot, generation = excluded.generation, died_at = excluded.died_at, json = excluded.json`,
+      )
+      .run(m.petId, m.slot, m.generation, m.diedAt, JSON.stringify(m));
   }
 
-  getMourning(): Mourning | null {
-    const raw = this.getMeta('mourning');
-    return raw ? (JSON.parse(raw) as Mourning) : null;
+  clearMourning(petId: string): void {
+    this.db.prepare('DELETE FROM mourning WHERE pet_id = ?').run(petId);
+  }
+
+  // One pet's mourning; without an id, the most recent death.
+  getMourning(petId?: string): Mourning | null {
+    const row = (
+      petId === undefined
+        ? this.db.prepare('SELECT json FROM mourning ORDER BY died_at DESC LIMIT 1').get()
+        : this.db.prepare('SELECT json FROM mourning WHERE pet_id = ?').get(petId)
+    ) as { json: string } | undefined;
+    return row ? (JSON.parse(row.json) as Mourning) : null;
+  }
+
+  allMourning(): Mourning[] {
+    return (this.db.prepare('SELECT json FROM mourning ORDER BY died_at DESC').all() as { json: string }[]).map((r) => JSON.parse(r.json) as Mourning);
   }
 
   // When the pet's death was announced, if we saw it.
@@ -159,15 +235,33 @@ export class Stats {
   }
 
   // The latest thing Egbert said about a need, if he said anything.
-  latestPlea(): { need: string; plea: string; at: number } | null {
-    const row = this.db
-      .prepare('SELECT need, plea, at FROM need_seen WHERE plea IS NOT NULL AND plea != \'\' ORDER BY at DESC LIMIT 1')
-      .get() as { need: string; plea: string; at: number } | undefined;
+  latestPlea(petId?: string): { need: string; plea: string; at: number } | null {
+    const row = (
+      petId === undefined
+        ? this.db.prepare("SELECT need, plea, at FROM need_seen WHERE plea IS NOT NULL AND plea != '' ORDER BY at DESC LIMIT 1").get()
+        : this.db.prepare("SELECT need, plea, at FROM need_seen WHERE pet_id = ? AND plea IS NOT NULL AND plea != '' ORDER BY at DESC LIMIT 1").get(petId)
+    ) as { need: string; plea: string; at: number } | undefined;
     return row ?? null;
   }
 
-  recentActions(limit = 8): ActionRow[] {
-    return this.db.prepare('SELECT * FROM care_action ORDER BY sent_at DESC LIMIT ?').all(limit) as unknown as ActionRow[];
+  recentActions(limit = 8, petId?: string): ActionRow[] {
+    return (
+      petId === undefined
+        ? this.db.prepare('SELECT * FROM care_action ORDER BY sent_at DESC LIMIT ?').all(limit)
+        : this.db.prepare('SELECT * FROM care_action WHERE pet_id = ? ORDER BY sent_at DESC LIMIT ?').all(petId, limit)
+    ) as unknown as ActionRow[];
+  }
+
+  // Care actions sent and how many clearly helped, per pet.
+  carePerPet(): { petId: string; sent: number; helped: number }[] {
+    return this.db
+      .prepare(
+        `SELECT pet_id AS petId, COUNT(*) AS sent,
+                SUM(CASE WHEN applied = 1 AND outcome = 'OK' THEN 1 ELSE 0 END) AS helped
+         FROM care_action GROUP BY pet_id ORDER BY sent DESC`,
+      )
+      .all()
+      .map((r) => ({ petId: String((r as { petId: string }).petId), sent: Number((r as { sent: number }).sent), helped: Number((r as { helped: number | null }).helped ?? 0) }));
   }
 
   summary(): Summary {

@@ -32,9 +32,11 @@ export interface Config {
     groupId: string;
     topicPrefix: string;
     replicationFactor: number;
+    partitions: number; // partitions per topic: one per pet in the fleet
   };
   careCooldownMs: number; // minimum time between two tries for the same need
   roundsIntervalMs: number; // how often Carebert walks the rounds
+  maxCarePerRound: number; // triage: at most this many care actions per round, the worst needs first
   careEnabled: boolean; // false = watch and count only, send no care
   gatewayUrl: string | undefined;
   gatewayApiKey: string | undefined;
@@ -65,9 +67,11 @@ export function loadConfig(): Config {
       groupId: str('KAFKA_GROUP_ID', 'carebert-watchers'),
       topicPrefix: str('KAFKA_TOPIC_PREFIX', ''),
       replicationFactor: num('KAFKA_REPLICATION_FACTOR', 1),
+      partitions: num('KAFKA_PARTITIONS', 16),
     },
     careCooldownMs: num('CARE_COOLDOWN_MS', 30_000),
     roundsIntervalMs: num('ROUNDS_INTERVAL_MS', 120_000),
+    maxCarePerRound: num('MAX_CARE_PER_ROUND', 12),
     careEnabled: bool('CARE_ENABLED', true),
     gatewayUrl: process.env.ASTRO_GATEWAY_URL,
     gatewayApiKey: process.env.ASTRO_GATEWAY_API_KEY,
