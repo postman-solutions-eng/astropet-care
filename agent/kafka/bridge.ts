@@ -65,6 +65,7 @@ export class CareBridge {
   }
 
   async start(): Promise<void> {
+    this.reconcileDeath();
     void this.connectLoop();
   }
 
@@ -174,6 +175,12 @@ export class CareBridge {
         return;
       }
       stats.recordResult(result, this.d.now());
+      if (result.pet.stage === 'DEAD') {
+        // Egbert answers care for a dead pet with stage DEAD: that is a death notice too.
+        const last = stats.getStatus();
+        this.mourn(result.petId, last && last.petId === result.petId ? last.name : 'Egbert', last?.generation ?? 1);
+        return;
+      }
       // A wake-up that worked: treat him now instead of waiting for the next round.
       if (result.action === 'lights_on' && result.applied && !result.pet.asleep) {
         const last = stats.getStatus();
@@ -181,6 +188,14 @@ export class CareBridge {
         await this.attendAll(snap, 'round');
       }
     }
+  }
+
+  // The consumer group resumes where it left off, so a death announced while
+  // Carebert was down, or before it learned to mourn, is never replayed. The
+  // database remembers it: if the last pet we knew has a recorded death, mourn.
+  private reconcileDeath(): void {
+    const s = this.d.stats.getStatus();
+    if (s && this.d.stats.deadNeedAt(s.petId) !== null) this.mourn(s.petId, s.name, s.generation);
   }
 
   // The pet died: stop all care, and write down what my own numbers say I should do differently.

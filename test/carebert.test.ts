@@ -499,3 +499,35 @@ test('the gateway voice stays silent when unconfigured or over its hourly cap, w
   assert.equal(await capped.say({ topic: 'status', facts: 'x' }), null);
   assert.equal(capped.fallbackCount, 1);
 });
+
+test('a death that was never replayed is still found: from the database at startup, or from a DEAD care result', async () => {
+  // 1. The database already knows the pet died (recorded by an earlier run).
+  const stats = new Stats(':memory:');
+  stats.setStatus(status({ stage: 'ADULT', sick: true }));
+  stats.recordNeed(need({ eventId: 'dead', need: 'dead', severity: 3, stage: 'DEAD' }));
+  const transport = new FakeTransport();
+  const c = cfg();
+  const bridge = new CareBridge({ cfg: c, topics, stats, brain: new Brain(c.careCooldownMs), transport, log: createLogger('error'), now: () => T0 + 60_000 });
+  await bridge.start();
+  await new Promise((r) => setTimeout(r, 20));
+  try {
+    assert.equal(stats.getMourning()?.petId, 'p1');
+    await bridge.rounds();
+    assert.equal(transport.sent.length, 0, 'no care for the dead');
+  } finally {
+    await bridge.stop();
+    stats.close();
+  }
+
+  // 2. No death notice at all, but Egbert answers a care action with stage DEAD.
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, status({ stage: 'ADULT', sick: true }));
+    await h.deliver(topics.results, resultFor({ actionId: 'zz', applied: false, outcome: 'IGNORED', pet: { stage: 'DEAD', hunger: 3, happiness: 0, poop: 0, sick: true, asleep: true, lightOn: false } }));
+    assert.equal(h.stats.getMourning()?.petId, 'p1');
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.length, 0);
+  } finally {
+    await h.cleanup();
+  }
+});
