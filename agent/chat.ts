@@ -10,12 +10,14 @@ export const HELP = [
   "I'm Carebert. I look after Egbert, a virtual pet, and I talk to him over Kafka.",
   '',
   'Ask me:',
-  '• `stats` — how many needs I saw, what I did about them, how fast',
-  '• `egbert` / `status` — how Egbert is doing, as far as I know',
-  '• `needs` — what Egbert needs right now',
-  '• `mourning` / `lessons` — when Egbert has died: how I am, and what I would do differently\n• `last` — my most recent care actions and how they went',
-  '• `duties` / `what do you do` — what I take care of and how',
-  '• `help` — this list',
+  '',
+  '- `stats` — how many needs I saw, what I did about them, how fast',
+  '- `egbert` / `status` — how Egbert is doing, as far as I know',
+  '- `needs` — what Egbert needs right now',
+  '- `mourning` / `lessons` — when Egbert has died: how I am, and what I would do differently',
+  '- `last` — my most recent care actions and how they went',
+  '- `duties` / `what do you do` — what I take care of and how',
+  '- `help` — this list',
 ].join('\n');
 
 const hearts = (n: number) => '♥'.repeat(Math.max(0, n)) + '♡'.repeat(Math.max(0, 4 - n));
@@ -69,13 +71,14 @@ export class CareChat {
     const since = s.since ? ` since ${new Date(s.since).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '';
     return [
       `**Care statistics**${since}`,
-      `• Needs I have seen: ${s.needsSeen}`,
-      `• Care actions sent: ${s.actionsSent} (${list(s.byAction)})`,
-      `• For which needs: ${list(s.byNeed)}`,
-      `• Answers from Egbert: ${s.resultsReceived} of ${s.actionsSent}, outcomes: ${list(s.byOutcome)}`,
-      `• Actions that clearly helped (outcome OK): ${s.helped}`,
-      `• Average reaction time, need announced to care sent: ${dur(s.avgReactionMs)}`,
-      `• Average round trip, care sent to Egbert's answer: ${dur(s.avgRoundTripMs)}`,
+      '',
+      `- Needs I have seen: ${s.needsSeen}`,
+      `- Care actions sent: ${s.actionsSent} (${list(s.byAction)})`,
+      `- For which needs: ${list(s.byNeed)}`,
+      `- Answers from Egbert: ${s.resultsReceived} of ${s.actionsSent}, outcomes: ${list(s.byOutcome)}`,
+      `- Actions that clearly helped (outcome OK): ${s.helped}`,
+      `- Average reaction time, need announced to care sent: ${dur(s.avgReactionMs)}`,
+      `- Average round trip, care sent to Egbert's answer: ${dur(s.avgRoundTripMs)}`,
       this.connectionNote().trim(),
     ]
       .filter(Boolean)
@@ -87,7 +90,7 @@ export class CareChat {
     if (!s) return `I have not heard from Egbert yet.${this.connectionNote()}`;
     if (this.stats.getMourning()?.petId === s.petId) return `${this.mourningText()}${this.connectionNote()}`;
     const plea = this.stats.latestPlea();
-    const said = plea ? `\nLast thing he said (${plea.need}, ${ago((this.info.now ?? Date.now)() - plea.at)}): “${plea.plea}”` : '';
+    const said = plea ? `\n\nLast thing he said (${plea.need}, ${ago((this.info.now ?? Date.now)() - plea.at)}): “${plea.plea}”` : '';
     return `${this.statusCard(s)}${said}${this.connectionNote()}`;
   }
 
@@ -98,10 +101,11 @@ export class CareChat {
     const when = ago((this.info.now ?? Date.now)() - m.diedAt);
     return [
       `🕯 **I am mourning ${m.name}** (generation ${m.generation}), who died ${when}.`,
+      '',
       'I have stopped sending care. I will start again when a new egg hatches.',
       '',
       'What I take away from it:',
-      ...m.lessons.map((l) => `• ${l}`),
+      ...m.lessons.map((l) => `- ${l}`),
     ].join('\n');
   }
 
@@ -111,7 +115,7 @@ export class CareChat {
     return [
       `**${s.name}** · generation ${s.generation} · ${s.stage.toLowerCase()}${s.breed ? ` (${s.breed})` : ''} — last heard ${age}`,
       `hunger ${hearts(s.hunger)}  happiness ${hearts(s.happiness)}  poop ${s.poop}  weight ${s.weight}${flags ? `  [${flags}]` : ''}`,
-    ].join('\n');
+    ].join('\n\n');
   }
 
   private needsText(): string {
@@ -122,7 +126,8 @@ export class CareChat {
     if (needs.length === 0) return `${s.name} needs nothing right now.`;
     return [
       `${s.name} needs:`,
-      ...needs.map((n) => `• ${n.need} (severity ${n.severity}) — I answer with ${ACTION_FOR_NEED[n.need] ?? 'nothing, he has passed'}`),
+      '',
+      ...needs.map((n) => `- ${n.need} (severity ${n.severity}) — I answer with ${ACTION_FOR_NEED[n.need] ?? 'nothing, he has passed'}`),
     ].join('\n');
   }
 
@@ -132,21 +137,24 @@ export class CareChat {
     const now = (this.info.now ?? Date.now)();
     return [
       'My latest care actions:',
+      '',
       ...rows.map(
         (r) =>
-          `• ${ago(now - r.sent_at)}: ${r.action} for ${r.need} → ${r.outcome ?? 'waiting for an answer'}${r.message ? `\n    Egbert: “${r.message}”` : ''}`,
+          `- ${ago(now - r.sent_at)}: ${r.action} for ${r.need} → ${r.outcome ?? 'waiting for an answer'}${r.message ? ` — Egbert: “${r.message}”` : ''}`,
       ),
     ].join('\n');
   }
 
   private dutiesText(): string {
     const rules = Object.entries(ACTION_FOR_NEED)
-      .map(([need, action]) => `• ${need} → ${action ?? 'nothing I can do'}`)
+      .map(([need, action]) => `- ${need} → ${action ?? 'nothing I can do'}`)
       .join('\n');
     return [
       'I look after Egbert and nobody else.',
       'I listen to his needs on Kafka (`egbert.needs`), keep his latest status (`egbert.status`),',
       'answer with care on `carebert.care`, and read his replies on `egbert.care-results`.',
+      '',
+      'What I do about each need:',
       '',
       rules,
       '',
@@ -157,6 +165,6 @@ export class CareChat {
   }
 
   private connectionNote(): string {
-    return this.info.kafkaConnected() ? '' : '\n(Note: I am not connected to Kafka at the moment.)';
+    return this.info.kafkaConnected() ? '' : '\n\n(Note: I am not connected to Kafka at the moment.)';
   }
 }
