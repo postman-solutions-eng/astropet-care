@@ -398,11 +398,15 @@ test('the end of the status record alone is enough to start mourning, and a new 
     // replaying the same pet's snapshot at startup does not end it
     await h.deliver(topics.status, status());
     assert.equal(h.stats.getMourning()?.petId, 'p1');
+    // another pet of the same generation (a ghost) is not a new egg
+    await h.deliver(topics.needs, need({ petId: 'ghost-1', eventId: 'g1', need: 'bored', severity: 1 }));
+    assert.equal(h.stats.getMourning()?.petId, 'p1');
     // a new egg hatches
     await h.deliver(topics.status, status({ petId: 'p2', generation: 2, stage: 'EGG' }));
     assert.equal(h.stats.getMourning(), null);
     await h.deliver(topics.needs, need({ petId: 'p2', eventId: 'n1', need: 'hungry', severity: 3, generation: 2 }));
-    assert.equal(h.transport.sent.length, 1, 'care resumes for the new pet');
+    const toNewPet = h.transport.sent.filter((x) => x.key === 'p2');
+    assert.equal(toNewPet.length, 1, 'care resumes for the new pet');
   } finally {
     await h.cleanup();
   }

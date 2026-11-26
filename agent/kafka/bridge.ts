@@ -126,7 +126,7 @@ export class CareBridge {
         log.warn('skipped a malformed need event');
         return;
       }
-      this.endMourningIfNewPet(need.petId);
+      this.endMourningIfNewPet(need.petId, need.generation);
       const fresh = stats.recordNeed(need);
       if (need.need === 'dead') {
         this.mourn(need.petId, need.petName, need.generation); // the pet has passed: stop caring, reflect
@@ -161,7 +161,7 @@ export class CareBridge {
         this.skipped++;
         return;
       }
-      this.endMourningIfNewPet(status.petId);
+      this.endMourningIfNewPet(status.petId, status.generation);
       const previous = stats.getStatus();
       if (previous && previous.petId !== status.petId) brain.forgetPet(previous.petId);
       stats.setStatus(status);
@@ -208,10 +208,11 @@ export class CareBridge {
     log.info('mourning', { petId, name, lessons: lessons.length });
   }
 
-  // A different pet appearing means a new egg hatched: mourning is over.
-  private endMourningIfNewPet(petId: string): void {
+  // A new egg hatching ends the mourning: a different pet of a LATER generation. A
+  // different pet of the same generation (such as Postman's ghost pets) is not him.
+  private endMourningIfNewPet(petId: string, generation: number): void {
     const m = this.d.stats.getMourning();
-    if (m && m.petId !== petId) {
+    if (m && m.petId !== petId && generation > m.generation) {
       this.d.stats.setMourning(null);
       this.d.log.info('a new pet appeared, mourning ends', { petId });
     }
