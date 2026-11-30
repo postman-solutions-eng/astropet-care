@@ -85,6 +85,7 @@ function cfg(over: Partial<Config> = {}): Config {
     careCooldownMs: 30_000,
     roundsIntervalMs: 3_600_000,
     maxCarePerRound: 12,
+    mourningMs: 2 * 3_600_000,
     careEnabled: true,
     gatewayUrl: undefined,
     gatewayApiKey: undefined,
@@ -659,5 +660,50 @@ test('a database from before the fleet is carried over: one status, one mourning
     assert.equal(stats.getMeta('mourning'), undefined);
   } finally {
     stats.close();
+  }
+});
+
+test('after the mourning period Carebert asks for a new egg on the dead pet\'s partition, once, and the new egg ends the mourning', async () => {
+  const h = await harness({ mourningMs: 2 * 3_600_000 });
+  try {
+    await h.deliver(topics.status, pet(4, 'Blipbert'), 'p-Blipbert');
+    await h.deliver(topics.status, pet(5, 'Tamabert'), 'p-Tamabert');
+    await h.deliver(topics.status, null, 'p-Blipbert');
+
+    h.advance(119 * 60_000);
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 0, 'still mourning at 119 minutes');
+
+    h.advance(2 * 60_000);
+    await h.bridge.rounds();
+    const hatches = h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch');
+    assert.equal(hatches.length, 1, 'only the dead pet is asked about');
+    assert.equal(hatches[0]!.key, 'p-Blipbert');
+    assert.equal(hatches[0]!.partition, 4);
+    assert.equal(JSON.parse(hatches[0]!.value).petId, 'p-Blipbert');
+
+    h.advance(2 * 60_000);
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 1, 'not asked again straight away');
+
+    await h.deliver(topics.status, pet(4, 'Blipbert', { petId: 'p-Blipbert-2', generation: 2, stage: 'EGG' }));
+    assert.equal(h.stats.allMourning().length, 0, 'the new egg ends the mourning');
+    h.advance(20 * 60_000);
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 1, 'nothing more to ask');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('MOURNING_HOURS sets the period; 0 asks at the next round', async () => {
+  const h = await harness({ mourningMs: 0 });
+  try {
+    await h.deliver(topics.status, pet(1, 'Mochibert'), 'p-Mochibert');
+    await h.deliver(topics.status, null, 'p-Mochibert');
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 1);
+  } finally {
+    await h.cleanup();
   }
 });

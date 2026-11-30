@@ -36,6 +36,7 @@ export interface Config {
   };
   careCooldownMs: number; // minimum time between two tries for the same need
   roundsIntervalMs: number; // how often Carebert walks the rounds
+  mourningMs: number; // how long a death is mourned before Carebert asks for a new egg in that slot
   maxCarePerRound: number; // triage: at most this many care actions per round, the worst needs first
   careEnabled: boolean; // false = watch and count only, send no care
   gatewayUrl: string | undefined;
@@ -72,6 +73,7 @@ export function loadConfig(): Config {
     careCooldownMs: num('CARE_COOLDOWN_MS', 30_000),
     roundsIntervalMs: num('ROUNDS_INTERVAL_MS', 120_000),
     maxCarePerRound: num('MAX_CARE_PER_ROUND', 12),
+    mourningMs: Math.max(0, num('MOURNING_HOURS', 2)) * 3_600_000,
     careEnabled: bool('CARE_ENABLED', true),
     gatewayUrl: process.env.ASTRO_GATEWAY_URL,
     gatewayApiKey: process.env.ASTRO_GATEWAY_API_KEY,

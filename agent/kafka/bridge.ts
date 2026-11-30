@@ -40,6 +40,8 @@ export interface BridgeDeps {
 
 // A need announced longer ago than this is not acted on when it is read.
 const MAX_NEED_AGE_MS = 10 * 60 * 1000;
+// A hatch request that got no new egg in this long is sent again.
+const HATCH_RETRY_MS = 10 * 60 * 1000;
 
 export function resolveTopics(base: TopicNames, prefix: string): TopicNames {
   return {
@@ -56,6 +58,7 @@ export class CareBridge {
   private stopped = false;
   private connected = false;
   skipped = 0; // malformed or duplicate records ignored, shown in chat
+  private hatchAskedAt = new Map<string, number>(); // dead pet id -> when Carebert last asked for a new egg
   private leftWaiting = new Set<string>(); // needs the round cap left for the next round: they go first among equals
 
   constructor(deps: BridgeDeps) {
@@ -271,6 +274,36 @@ export class CareBridge {
     }
   }
 
+  // A death is mourned for cfg.mourningMs. After that Carebert asks for the next generation: a
+  // 'hatch' care action on the dead pet's partition. When the new egg's status arrives, the
+  // mourning ends by itself (endMourningIfNewPet). Asked again only if no answer came in a while.
+  private async hatchAfterMourning(): Promise<void> {
+    const { stats, cfg, transport, topics, log } = this.d;
+    if (!cfg.careEnabled) return;
+    const now = this.d.now();
+    for (const m of stats.allMourning()) {
+      if (now - m.diedAt < cfg.mourningMs) continue;
+      if (now - (this.hatchAskedAt.get(m.petId) ?? 0) < HATCH_RETRY_MS) continue;
+      const req: CareRequest = {
+        actionId: this.d.newId(),
+        action: 'hatch',
+        petId: m.petId,
+        reason: `${m.name} was mourned for ${Math.round(cfg.mourningMs / 60_000)} minutes`,
+        by: cfg.name,
+        at: new Date(now).toISOString(),
+      };
+      this.hatchAskedAt.set(m.petId, now);
+      stats.recordAction({ actionId: req.actionId, need: 'dead', action: 'hatch', petId: m.petId, reason: req.reason, sentAt: now });
+      try {
+        await transport.send(topics.care, m.petId, JSON.stringify(req), { 'event-type': 'care', action: 'hatch', need: 'dead' }, m.slot);
+        log.info('mourning is over, asked for a new egg', { petId: m.petId, name: m.name, slot: m.slot });
+      } catch (err) {
+        this.hatchAskedAt.delete(m.petId);
+        log.warn('could not ask for a new egg', { err: String(err) });
+      }
+    }
+  }
+
   // Walk the rounds: look at every pet we know and attend to what is open. With a
   // fleet, the worst trouble goes first and a round is capped (triage), so one bad
   // night for many pets cannot make a flood; what is left waits for the next round.
@@ -284,6 +317,7 @@ export class CareBridge {
       const emergency = inEmergency(status);
       for (const n of needsFromStatus(status)) open.push({ status, need: n.need, severity: n.severity, emergency });
     }
+    await this.hatchAfterMourning();
     const wait = (o: { status: StatusSnapshot; need: NeedKind }) => this.leftWaiting.has(`${o.status.petId}:${o.need}`);
     // Emergencies first; then whoever was left waiting last round (so a mild need is not starved
     // for ever by a long queue of worse ones); then the worst need.

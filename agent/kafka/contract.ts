@@ -68,7 +68,8 @@ export type CareAction =
   | 'praise'
   | 'scold'
   | 'lights_on'
-  | 'lights_off';
+  | 'lights_off'
+  | 'hatch'; // for a pet that has died: a new egg in its slot
 
 export interface CareRequest {
   actionId: string;

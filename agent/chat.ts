@@ -215,7 +215,7 @@ export class CareChat {
         [
           `🕯 **I am mourning ${m.name}** (generation ${m.generation}, slot ${m.slot}), who died ${ago(now - m.diedAt)}.`,
           '',
-          'I have stopped sending care to him. I will start again when a new egg hatches in his place.',
+          'I have stopped sending care to him. When my mourning period is over I ask for a new egg in his slot, and I start caring again when it hatches.',
           '',
           'What I take away from it:',
           ...m.lessons.map((l) => `- ${l}`),

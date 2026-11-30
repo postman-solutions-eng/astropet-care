@@ -44,6 +44,10 @@ agent:
       datatype: number
       default: "16"
       description: Partitions per topic, one per pet in the fleet. Must match Egbert's; topics with fewer are grown at startup (never shrunk).
+    - name: MOURNING_HOURS
+      datatype: number
+      default: "2"
+      description: How many hours a death is mourned. After that Carebert asks Egbert (a hatch care action on the dead pet's partition) for a new egg in the same slot. 0 asks at the next round.
     - name: MAX_CARE_PER_ROUND
       datatype: number
       default: "12"
