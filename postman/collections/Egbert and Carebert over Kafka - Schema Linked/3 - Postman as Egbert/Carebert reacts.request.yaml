@@ -21,7 +21,7 @@ topics:
 startPosition:
   type: beginning
 stopAfter:
-  maxRecords: 20000
+  maxRecords: 5000
   idleMs: 20000
   maxDurationMs: 90000
 messages: ./.resources/Carebert reacts.resources/messages

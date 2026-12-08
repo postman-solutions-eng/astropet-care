@@ -21,9 +21,9 @@ topics:
 startPosition:
   type: beginning
 stopAfter:
-  maxRecords: 20000
-  idleMs: 30000
-  maxDurationMs: 120000
+  maxRecords: 5000
+  idleMs: 12000
+  maxDurationMs: 60000
 messages: ./.resources/Statuses sit on the pet's partition.resources/messages
 scripts:
   - type: afterConsume
