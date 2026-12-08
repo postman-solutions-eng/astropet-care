@@ -1,0 +1,23 @@
+workspace:
+  id: 5c80659c-a605-4286-ab45-d9863345736b
+resourceNameMappings:
+  specs:
+    - ../postman/specs/Carebert care/Carebert care.yaml: Carebert care
+    - ../postman/specs/Egbert care results/Egbert care results.yaml: Egbert care results
+    - ../postman/specs/Egbert needs/Egbert needs.yaml: Egbert needs
+    - ../postman/specs/Egbert status/Egbert status.yaml: Egbert status
+
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+cloudResources:
+  collections:
+    ../postman/collections/Egbert and Carebert over Kafka: 6b17e51b307d3679918f837b
+    ../postman/collections/Egbert and Carebert over Kafka - Schema Linked: 6b17e51b3b63e583aceb27af
+  environments:
+    ../postman/environments/Egbert and Carebert (admin).environment.yaml: 52224998-e549d65f-15ef-47c6-81d1-d1d3a9e7218f
+    ../postman/environments/Egbert and Carebert (public demo).environment.yaml: 52224998-d8908788-3264-405f-bec0-8479dcbf9e06
+    ../postman/environments/Egbert and Carebert (write).environment.yaml: 52224998-3913cad4-c393-4e7f-80ef-6ba5e5c77a71
+  specs:
+    ../postman/specs/Carebert care/Carebert care.yaml: 5fd52e87-bf35-4d28-8a45-87d9876f30a9
+    ../postman/specs/Egbert care results/Egbert care results.yaml: 173ff53b-23d9-4e08-baa1-aa75c25d2e17
+    ../postman/specs/Egbert needs/Egbert needs.yaml: ecc5ee99-fedb-48eb-9e0b-d8840727d8dc
+    ../postman/specs/Egbert status/Egbert status.yaml: 84f79f19-9b2b-4b7c-8be3-dab89faa707c
