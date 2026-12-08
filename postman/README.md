@@ -8,20 +8,23 @@ off Postman's Kafka support: producer and consumer requests, SASL over TLS, scri
 | `collections/Egbert and Carebert over Kafka` | The CLI-runnable collection: 12 requests, 35 assertions, about 3 minutes |
 | `collections/Egbert and Carebert over Kafka - Schema Linked` | The same requests with every producer message and consumer topic linked to a spec, for the Postman app |
 | `specs/` | Four AsyncAPI 3 specs, one per topic (`Egbert needs`, `Carebert care`, `Egbert care results`, `Egbert status`) |
-| `environments/Egbert and Carebert (public demo).environment.yaml` | Broker, the read-only `reader` user and topic prefix; the password is empty on purpose |
+| `environments/Egbert and Carebert (public demo).environment.yaml` | The demo broker, the read-only `reader` login and topic prefix |
 | `environments/Egbert and Carebert (write).environment.yaml` | The `writer` user, which may produce (folders 2 and 3); its password is the Postman Vault key `kafka-demo-writer-password` |
 | `environments/Egbert and Carebert (admin).environment.yaml` | The `admin` user, which may also create topics; its password is the Postman Vault key `kafka-demo-admin-password` |
 
 ## Run it
 
-You need a Kafka broker with the four topics, its address and credentials in the environment, and the Postman CLI
-1.93 or later.
+You need the Postman CLI 1.93 or later. The `public demo` environment has the address of the demo broker and the
+read-only `reader` login, so this runs as is (folders 1 and 4 only; the other folders write):
 
 ```
 postman collection run "postman/collections/Egbert and Carebert over Kafka" \
   -e "postman/environments/Egbert and Carebert (public demo).environment.yaml" \
-  --env-var "kafka_bootstrap=$KAFKA_BOOTSTRAP" --env-var "kafka_password=$KAFKA_PASSWORD" --no-report-events
+  -i "1 - Egbert publishes" -i "4 - The fleet" --no-report-events
 ```
+
+To run everything, use your own broker with the four topics: override `kafka_bootstrap`, `kafka_user` and
+`kafka_password` with `--env-var`, or use the `write` environment (see Credentials below).
 
 Run the whole collection, in order: folder 1 stores the pet id the other folders use. It takes about three minutes
 because each consumer waits a few seconds for the topic to go quiet.
@@ -35,7 +38,7 @@ because each consumer waits a few seconds for the topic to go quiet.
 
 ## Credentials
 
-Pick the environment that matches what you want to do. `public demo` reads only. `write` and `admin` take their passwords
+Pick the environment that matches what you want to do. `public demo` reads only and has its password filled in. `write` and `admin` take their passwords
 from your Postman Vault: create the key named in the table (for example `kafka-demo-writer-password`) in the app's vault
 and select the environment; no password is stored in these files. With the CLI, hand the vault value over with
 `--env-var "vault:<key>=<value>"`:

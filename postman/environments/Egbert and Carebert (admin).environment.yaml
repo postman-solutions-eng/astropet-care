@@ -1,12 +1,12 @@
 name: Egbert and Carebert (admin)
 values:
   - key: kafka_bootstrap
-    value: ""
+    value: 52.8.116.28:9094
     type: default
     enabled: true
     description: >-
-      Bootstrap server (host:port) of the Kafka broker. The README says where to find the public demo broker, or use
-      your own (SASL_SSL, or plain for a local broker: then switch secureConnection and the SASL auth off in the requests).
+      Bootstrap server (host:port) of the public demo broker (SASL_SSL, self-signed certificate). To use your own broker,
+      change it, and for a plain local broker switch secureConnection and the SASL auth off in the requests.
   - key: kafka_user
     value: admin
     type: default

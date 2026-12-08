@@ -22,8 +22,8 @@ startPosition:
   type: beginning
 stopAfter:
   maxRecords: 20000
-  idleMs: 12000
-  maxDurationMs: 60000
+  idleMs: 30000
+  maxDurationMs: 120000
 messages: ./.resources/Read the fleet board.resources/messages
 scripts:
   - type: afterConsume

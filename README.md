@@ -8,7 +8,7 @@ document that conversation.
 It started as a joke and turned out to be a good small Kafka system: sixteen pets, one caretaker, four topics,
 one partition per pet.
 
-- **Postman workspace:** WORKSPACE_URL (collections, specs and an environment you can fork and run)
+- **Postman workspace:** [Kafka Tamagotchi Example](https://go.postman.co/workspace/Kafka-Tamagotchi-Example~5c80659c-a605-4286-ab45-d9863345736b/overview) (collections, specs and environments you can fork and run)
 - **The agent in detail:** [AGENT.md](AGENT.md) (chat commands, rules, limits)
 
 ## How it fits together
@@ -95,6 +95,13 @@ Every input, with its default, is listed in [`astropods.yml`](astropods.yml): `K
 more. Carebert needs pets to look after. The Egbert agent is a separate project and its repo is not public yet; until
 then you can play the pets yourself with the Postman collections below. To deploy, use `ast push`; chat works out of
 the box (`fleet`, `stats`, `needs`, `last`, `mourning`, `duties`).
+
+## Try it without installing anything
+
+Open the [Postman workspace](https://go.postman.co/workspace/Kafka-Tamagotchi-Example~5c80659c-a605-4286-ab45-d9863345736b/overview) and select the environment **Egbert and Carebert (public demo)**. It already has the
+address of a demo Kafka broker and a read-only login (`reader`), so you can run folder 1 (*Egbert publishes*) and folder 4
+(*The fleet*) of the collection and watch the pets' real messages arrive. Folders 2 and 3 write to the topics and need
+your own broker. The demo broker is best effort and may be reset or removed.
 
 ## The Postman workspace
 
