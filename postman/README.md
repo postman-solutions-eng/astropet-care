@@ -36,9 +36,16 @@ because each consumer waits a few seconds for the topic to go quiet.
 ## Credentials
 
 Pick the environment that matches what you want to do. `public demo` reads only. `write` and `admin` take their passwords
-from your Postman Vault, so create the key named in the table (for example `kafka-demo-writer-password`) in the app's
-vault and select the environment; no password is stored in these files. When you run with the CLI, pass the password
-with `--env-var "kafka_password=..."`.
+from your Postman Vault: create the key named in the table (for example `kafka-demo-writer-password`) in the app's vault
+and select the environment; no password is stored in these files. With the CLI, hand the vault value over with
+`--env-var "vault:<key>=<value>"`:
+
+```
+postman collection run "postman/collections/Egbert and Carebert over Kafka" \
+  -e "postman/environments/Egbert and Carebert (write).environment.yaml" \
+  --env-var "kafka_bootstrap=$KAFKA_BOOTSTRAP" \
+  --env-var "vault:kafka-demo-writer-password=$WRITER_PASSWORD" --no-report-events
+```
 
 ## Things to know
 
@@ -46,6 +53,6 @@ with `--env-var "kafka_password=..."`.
   pet to Carebert's statistics.
 - Use `Egbert and Carebert over Kafka` with the CLI and in CI. `Egbert and Carebert over Kafka - Schema Linked` has every
   message and topic linked to a spec and is meant for the Postman app.
-- Pass the password with `--env-var "kafka_password=..."`, or type it into the CURRENT value of the environment in the app,
-  where it stays local.
+- For the `public demo` environment, pass the password with `--env-var "kafka_password=..."`, or type it into the CURRENT
+  value of the environment in the app, where it stays local.
 - The requests set `strictSSL: false` because the demo broker uses a self-signed certificate.
