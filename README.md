@@ -1,15 +1,32 @@
 # Carebert
 
-Carebert is an agent that looks after a fleet of virtual pets (Tamagotchis). The pets live in another agent,
-Egbert, and the two never call each other: they talk only over Kafka. This repo is Carebert, the Kafka contract
-between the two, and a set of [Postman](https://www.postman.com) collections and AsyncAPI specs that test and
-document that conversation.
+Carebert is an agent that looks after a fleet of sixteen virtual pets (Tamagotchis). The pets live in another agent,
+Egbert, deployed sixteen times, once per pet, and the pets and Carebert never call each other: they talk only over Kafka.
+This repo is Carebert, the Kafka contract between the two, and a set of [Postman](https://www.postman.com) collections
+and AsyncAPI specs that test and document that conversation.
 
 It started as a joke and turned out to be a good small Kafka system: sixteen pets, one caretaker, four topics,
 one partition per pet.
 
 - **Postman workspace:** [Kafka Tamagotchi Example](https://go.postman.co/workspace/Kafka-Tamagotchi-Example~5c80659c-a605-4286-ab45-d9863345736b/overview) (collections, specs and environments you can fork and run)
-- **The agent in detail:** [AGENT.md](AGENT.md) (chat commands, rules, limits)
+- **The agent in detail:** [AGENT.md](AGENT.md) (chat commands and rules)
+
+## Meet the pets
+
+Every pet has a slot (0 to 15), and its slot is its partition on every topic.
+
+| Slot | Pet | Slot | Pet |
+|---|---|---|---|
+| 0 | Egbert (the original) | 8 | Pongbert |
+| 1 | Mochibert | 9 | Donglebert |
+| 2 | Nuggetbert | 10 | Kiwibert |
+| 3 | Pixelbert | 11 | Bytebert |
+| 4 | Blipbert | 12 | Sproutbert |
+| 5 | Tamabert | 13 | Gizmobert |
+| 6 | Wobblebert | 14 | Noodlebert |
+| 7 | Beepbert | 15 | Zappbert |
+
+A pet that dies leaves its slot empty until Carebert asks for a new egg. The new pet keeps the slot and the name.
 
 ## How it fits together
 
@@ -110,14 +127,6 @@ four AsyncAPI 3 specs (one per topic) and an environment. They use Postman's Kaf
 requests, SASL over TLS, test scripts, and specs linked to messages and topics. See
 [`postman/README.md`](postman/README.md) for how to run them with the Postman CLI.
 
-## What we learned
-
-- One partition per pet gives each pet an ordered stream of its own, and lets a Postman consumer request read exactly
-  one pet (set `partitions` on the topic).
-- A compacted status topic keyed by pet id is a free fleet board: read it from the beginning and you have one live
-  record per pet.
-- A caretaker with a cap per round and a worst-need-first order stays calm when many needs show up at once.
-
 ## Post-mortems
 
 - **The weekend everybody died.** All sixteen pets were dead by Monday. They shared one lifespan setting, and nobody
@@ -127,13 +136,3 @@ requests, SASL over TLS, test scripts, and specs linked to messages and topics. 
   Now every care action logs one line.
 - **Sleeping pets.** A sleeping pet refuses care, and its happiness keeps falling while it sleeps. Carebert now treats
   sleep as a state with its own rules, including the emergency wake-up.
-
-## Limits
-
-- One Carebert replica; its statistics live in SQLite.
-- Carebert only knows what the pets tell it over Kafka. If the broker is down it says so and keeps its numbers.
-- The demo broker, if one is running for this repo, is best effort and may be reset or removed.
-
-## License
-
-[MIT](LICENSE).
