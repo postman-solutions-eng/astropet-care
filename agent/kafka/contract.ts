@@ -36,6 +36,7 @@ export interface NeedEvent {
   tick: number;
   reminder: boolean;
   plea?: string; // Egbert's own words for the need
+  slot?: number; // the pet's slot = its partition on every topic (absent from the first Egbert: slot 0)
   at: string;
 }
 
@@ -54,6 +55,7 @@ export interface StatusSnapshot {
   asleep: boolean;
   lightOn: boolean;
   ageTicks: number;
+  slot?: number;
   at: string;
 }
 
@@ -66,7 +68,8 @@ export type CareAction =
   | 'praise'
   | 'scold'
   | 'lights_on'
-  | 'lights_off';
+  | 'lights_off'
+  | 'hatch'; // for a pet that has died: a new egg in its slot
 
 export interface CareRequest {
   actionId: string;
@@ -93,6 +96,11 @@ export interface CareResult {
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+// Where a pet lives: its slot, which is also its partition. Pets from before the fleet are slot 0.
+export function slotOf(x: { slot?: number } | null | undefined): number {
+  return typeof x?.slot === 'number' && Number.isInteger(x.slot) && x.slot >= 0 ? x.slot : 0;
 }
 
 export function parseJson(value: string | null): unknown {

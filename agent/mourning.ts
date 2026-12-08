@@ -19,6 +19,7 @@ export interface Mourning {
   petId: string;
   name: string;
   generation: number;
+  slot: number;
   diedAt: number;
   lessons: string[];
 }

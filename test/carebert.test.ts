@@ -57,15 +57,18 @@ function status(over: Partial<StatusSnapshot> = {}): StatusSnapshot {
 }
 
 class FakeTransport implements KafkaTransport {
-  sent: { topic: string; key: string; value: string; headers?: Record<string, string> }[] = [];
-  handler: ((topic: string, value: string | null) => Promise<void>) | null = null;
+  sent: { topic: string; key: string; value: string; headers?: Record<string, string>; partition?: number }[] = [];
+  partitionsEnsured = 0;
+  handler: ((topic: string, value: string | null, key: string | null) => Promise<void>) | null = null;
   subscriptions: { topic: string; fromBeginning: boolean }[] = [];
   async connect() {}
-  async ensureTopics() {}
-  async send(topic: string, key: string, value: string, headers?: Record<string, string>) {
-    this.sent.push({ topic, key, value, headers });
+  async ensureTopics(_names: string[], partitions: number) {
+    this.partitionsEnsured = partitions;
   }
-  async subscribe(t: { topic: string; fromBeginning: boolean }[], fn: (topic: string, value: string | null) => Promise<void>) {
+  async send(topic: string, key: string, value: string, headers?: Record<string, string>, partition?: number) {
+    this.sent.push({ topic, key, value, headers, partition });
+  }
+  async subscribe(t: { topic: string; fromBeginning: boolean }[], fn: (topic: string, value: string | null, key: string | null) => Promise<void>) {
     this.subscriptions = t;
     this.handler = fn;
   }
@@ -78,9 +81,11 @@ function cfg(over: Partial<Config> = {}): Config {
     dataDir: '/tmp',
     dbPath: ':memory:',
     logLevel: 'error',
-    kafka: { enabled: true, brokers: ['x:1'], ssl: false, sslVerify: false, username: undefined, password: undefined, clientId: 't', groupId: 'g', topicPrefix: '', replicationFactor: 1 },
+    kafka: { enabled: true, brokers: ['x:1'], ssl: false, sslVerify: false, username: undefined, password: undefined, clientId: 't', groupId: 'g', topicPrefix: '', replicationFactor: 1, partitions: 16 },
     careCooldownMs: 30_000,
     roundsIntervalMs: 3_600_000,
+    maxCarePerRound: 12,
+    mourningMs: 2 * 3_600_000,
     careEnabled: true,
     gatewayUrl: undefined,
     gatewayApiKey: undefined,
@@ -114,7 +119,8 @@ async function harness(over: Partial<Config> = {}) {
     transport,
     bridge,
     advance: (ms: number) => (clock += ms),
-    deliver: (topic: string, value: unknown | null) => transport.handler!(topic, value === null ? null : typeof value === 'string' ? value : JSON.stringify(value)),
+    deliver: (topic: string, value: unknown | null, key: string | null = null) =>
+      transport.handler!(topic, value === null ? null : typeof value === 'string' ? value : JSON.stringify(value), key),
     cleanup: async () => {
       await bridge.stop();
       stats.close();
@@ -491,7 +497,7 @@ test('while mourning, the voice is given the lessons and the mourning prompt', a
     const out = await chat.handle('how is he?');
     assert.match(out, /^I should have done better\./);
     assert.match(out, /I am mourning Egbert/);
-    assert.match(calls[0]!.facts, /HE HAS DIED/);
+    assert.match(calls[0]!.facts, /DIED/);
     assert.match(calls[0]!.facts, /MY LESSONS/);
     assert.match(systemPrompt('mourning'), /in mourning/);
     assert.doesNotMatch(systemPrompt('status'), /in mourning/);
@@ -536,6 +542,167 @@ test('a death that was never replayed is still found: from the database at start
     assert.equal(h.stats.getMourning()?.petId, 'p1');
     await h.bridge.rounds();
     assert.equal(h.transport.sent.length, 0);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+// --- the fleet ----------------------------------------------------------------
+
+const pet = (slot: number, name: string, over: Partial<StatusSnapshot> = {}): StatusSnapshot =>
+  status({ petId: `p-${name}`, name, slot, ...over });
+
+test('care goes to each pet\'s own partition, keyed by its pet id, and the topics are made for the fleet', async () => {
+  const h = await harness();
+  try {
+    assert.equal(h.transport.partitionsEnsured, 16);
+    await h.deliver(topics.needs, need({ petId: 'p-a', petName: 'Mochibert', eventId: 'a1', slot: 1 }));
+    await h.deliver(topics.needs, need({ petId: 'p-b', petName: 'Pixelbert', eventId: 'b1', slot: 2, need: 'dirty', poop: 3, severity: 2 }));
+    await h.deliver(topics.needs, need({ petId: 'p-old', petName: 'Egbert', eventId: 'o1' })); // no slot: the first Egbert, slot 0
+    const sent = h.transport.sent.map((s) => ({ key: s.key, partition: s.partition }));
+    assert.deepEqual(sent, [
+      { key: 'p-a', partition: 1 },
+      { key: 'p-b', partition: 2 },
+      { key: 'p-old', partition: 0 },
+    ]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('when one pet dies the others are still cared for, and only the dead pet is mourned', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, pet(1, 'Mochibert', { hunger: 1 }), 'p-Mochibert');
+    await h.deliver(topics.status, pet(2, 'Pixelbert', { hunger: 1 }), 'p-Pixelbert');
+    await h.deliver(topics.status, null, 'p-Mochibert'); // the tombstone carries the pet's key
+    assert.deepEqual(h.stats.allMourning().map((m) => m.name), ['Mochibert']);
+    assert.equal(h.stats.getMourning('p-Pixelbert'), null);
+
+    await h.bridge.rounds();
+    assert.deepEqual(h.transport.sent.map((s) => s.key), ['p-Pixelbert'], 'the living one is fed, the dead one is not');
+    assert.equal(h.transport.sent[0]!.partition, 2);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a new generation in the same slot ends that pet\'s mourning, a pet in another slot does not', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, pet(1, 'Mochibert'), 'p-Mochibert');
+    await h.deliver(topics.status, pet(2, 'Pixelbert'), 'p-Pixelbert');
+    await h.deliver(topics.status, null, 'p-Mochibert');
+    await h.deliver(topics.status, null, 'p-Pixelbert');
+    assert.equal(h.stats.allMourning().length, 2);
+
+    await h.deliver(topics.status, pet(3, 'Blipbert', { petId: 'p-new3', generation: 2 })); // another slot, later generation
+    assert.equal(h.stats.allMourning().length, 2, 'a stranger in slot 3 is nobody\'s replacement');
+
+    await h.deliver(topics.status, pet(1, 'Mochibert', { petId: 'p-Mochibert-2', generation: 2, stage: 'EGG' }));
+    assert.deepEqual(h.stats.allMourning().map((m) => m.name), ['Pixelbert'], 'slot 1 hatched again');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a round is triage: emergencies first, then the worst need, and no more than the cap', async () => {
+  const h = await harness({ maxCarePerRound: 2 });
+  try {
+    await h.deliver(topics.status, pet(1, 'Mochibert', { hunger: 2 })); // mild hunger
+    await h.deliver(topics.status, pet(2, 'Pixelbert', { hunger: 0 })); // starving: an emergency
+    await h.deliver(topics.status, pet(3, 'Blipbert', { poop: 3 })); // urgent mess
+    await h.bridge.rounds();
+    assert.deepEqual(h.transport.sent.map((s) => s.key), ['p-Pixelbert', 'p-Blipbert'], 'the mild hunger waits for the next round');
+
+    h.advance(60_000);
+    await h.bridge.rounds();
+    assert.ok(h.transport.sent.some((s) => s.key === 'p-Mochibert'), 'it is fed in the next round');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('the fleet board lists every pet, and a name picks out one', async () => {
+  const h = await harness();
+  try {
+    await h.deliver(topics.status, pet(0, 'Egbert'));
+    await h.deliver(topics.status, pet(1, 'Mochibert', { hunger: 1 }));
+    await h.deliver(topics.status, pet(2, 'Pixelbert'));
+    await h.deliver(topics.status, null, 'p-Pixelbert');
+    const chat = new CareChat(h.stats, { name: 'Carebert', kafkaConnected: () => true, careEnabled: true, now: () => T0 });
+
+    const board = await chat.handle('fleet');
+    assert.match(board, /3 pets, 1 needing care, 1 mourned/);
+    assert.match(board, /\*\*Mochibert\*\* · slot 1 .*needs hungry/);
+    assert.match(board, /🕯 \*\*Pixelbert\*\*/);
+    assert.equal(await chat.handle('status'), board, 'several pets: status is the board');
+
+    const one = await chat.handle('how is Mochibert');
+    assert.match(one, /\*\*Mochibert\*\* · generation 1 · slot 1/);
+    assert.doesNotMatch(one, /Egbert/);
+    assert.match(await chat.handle('lessons for Pixelbert'), /mourning Pixelbert/);
+    assert.match(await chat.handle('what does Mochibert need'), /Mochibert needs:/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a database from before the fleet is carried over: one status, one mourning, as slot 0', () => {
+  const stats = new Stats(':memory:');
+  try {
+    stats.setMeta('last_status', JSON.stringify(status()));
+    stats.setMeta('mourning', JSON.stringify({ petId: 'p1', name: 'Egbert', generation: 1, diedAt: T0, lessons: ['x'] }));
+    (stats as unknown as { migrateSinglePet(): void }).migrateSinglePet();
+    assert.equal(stats.getStatus()?.petId, 'p1');
+    assert.equal(stats.getMourning('p1')?.slot, 0);
+    assert.equal(stats.getMeta('last_status'), undefined);
+    assert.equal(stats.getMeta('mourning'), undefined);
+  } finally {
+    stats.close();
+  }
+});
+
+test('after the mourning period Carebert asks for a new egg on the dead pet\'s partition, once, and the new egg ends the mourning', async () => {
+  const h = await harness({ mourningMs: 2 * 3_600_000 });
+  try {
+    await h.deliver(topics.status, pet(4, 'Blipbert'), 'p-Blipbert');
+    await h.deliver(topics.status, pet(5, 'Tamabert'), 'p-Tamabert');
+    await h.deliver(topics.status, null, 'p-Blipbert');
+
+    h.advance(119 * 60_000);
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 0, 'still mourning at 119 minutes');
+
+    h.advance(2 * 60_000);
+    await h.bridge.rounds();
+    const hatches = h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch');
+    assert.equal(hatches.length, 1, 'only the dead pet is asked about');
+    assert.equal(hatches[0]!.key, 'p-Blipbert');
+    assert.equal(hatches[0]!.partition, 4);
+    assert.equal(JSON.parse(hatches[0]!.value).petId, 'p-Blipbert');
+
+    h.advance(2 * 60_000);
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 1, 'not asked again straight away');
+
+    await h.deliver(topics.status, pet(4, 'Blipbert', { petId: 'p-Blipbert-2', generation: 2, stage: 'EGG' }));
+    assert.equal(h.stats.allMourning().length, 0, 'the new egg ends the mourning');
+    h.advance(20 * 60_000);
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 1, 'nothing more to ask');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('MOURNING_HOURS sets the period; 0 asks at the next round', async () => {
+  const h = await harness({ mourningMs: 0 });
+  try {
+    await h.deliver(topics.status, pet(1, 'Mochibert'), 'p-Mochibert');
+    await h.deliver(topics.status, null, 'p-Mochibert');
+    await h.bridge.rounds();
+    assert.equal(h.transport.sent.filter((s) => JSON.parse(s.value).action === 'hatch').length, 1);
   } finally {
     await h.cleanup();
   }
