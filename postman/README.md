@@ -8,7 +8,9 @@ off Postman's Kafka support: producer and consumer requests, SASL over TLS, scri
 | `collections/Egbert and Carebert over Kafka` | The CLI-runnable collection: 12 requests, 35 assertions, about 3 minutes |
 | `collections/Egbert and Carebert over Kafka - Schema Linked` | The same requests with every producer message and consumer topic linked to a spec, for the Postman app |
 | `specs/` | Four AsyncAPI 3 specs, one per topic (`Egbert needs`, `Carebert care`, `Egbert care results`, `Egbert status`) |
-| `environments/Egbert and Carebert (public demo).environment.yaml` | Broker, user and topic prefix; the password is empty on purpose |
+| `environments/Egbert and Carebert (public demo).environment.yaml` | Broker, the read-only `reader` user and topic prefix; the password is empty on purpose |
+| `environments/Egbert and Carebert (write).environment.yaml` | The `writer` user, which may produce (folders 2 and 3); its password is the Postman Vault key `kafka-demo-writer-password` |
+| `environments/Egbert and Carebert (admin).environment.yaml` | The `admin` user, which may also create topics; its password is the Postman Vault key `kafka-demo-admin-password` |
 
 ## Run it
 
@@ -30,6 +32,13 @@ because each consumer waits a few seconds for the topic to go quiet.
 3. **Postman as Egbert** announces a hungry ghost pet, checks that Carebert sends `feed`, and that Egbert refuses it
    because the ghost is not his pet.
 4. **The fleet** reads the board of all the pets and checks that each one lives on its own partition (read only).
+
+## Credentials
+
+Pick the environment that matches what you want to do. `public demo` reads only. `write` and `admin` take their passwords
+from your Postman Vault, so create the key named in the table (for example `kafka-demo-writer-password`) in the app's
+vault and select the environment; no password is stored in these files. When you run with the CLI, pass the password
+with `--env-var "kafka_password=..."`.
 
 ## Things to know
 

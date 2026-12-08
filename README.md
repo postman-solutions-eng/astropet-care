@@ -60,10 +60,20 @@ npm run typecheck
 ```
 
 To run the agent itself you need a Kafka broker and the [Astropods](https://docs.astropods.com) CLI (`ast`) with
-Docker, because the agent's messaging comes from the Astropods runtime. A local broker:
+Docker, because the agent's messaging comes from the Astropods runtime. The agent runs in a container, so the broker
+has to advertise an address the container can reach. A single-node local broker:
 
 ```
-docker run -d --name kafka -p 9092:9092 apache/kafka:3.9.0
+docker run -d --name kafka -p 9092:9092 \
+  -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+  -e KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093 \
+  -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://host.docker.internal:9092 \
+  -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+  -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
+  -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093 \
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+  -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 \
+  apache/kafka:3.9.0
 ```
 
 Put the connection in a `.env` file next to `astropods.yml` and start the agent:
@@ -71,11 +81,14 @@ Put the connection in a `.env` file next to `astropods.yml` and start the agent:
 ```
 KAFKA_BROKERS=host.docker.internal:9092
 KAFKA_SSL=false
+KAFKA_TOPIC_PREFIX=demo.
 ```
 
 ```
 ast project start
 ```
+
+Carebert creates the four topics at startup and logs `carebert connected to kafka`.
 
 Every input, with its default, is listed in [`astropods.yml`](astropods.yml): `KAFKA_BROKERS`, `KAFKA_USERNAME`,
 `KAFKA_PASSWORD`, `KAFKA_SSL`, `KAFKA_TOPIC_PREFIX`, `KAFKA_PARTITIONS`, `MOURNING_HOURS`, `MAX_CARE_PER_ROUND` and
