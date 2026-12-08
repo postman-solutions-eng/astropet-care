@@ -12,7 +12,7 @@ capabilities:
 
 # Carebert — Egbert's caretaker
 
-Carebert is a small agent that takes care of [Egbert](https://github.com/postman-solutions-eng/astropet),
+Carebert is a small agent that takes care of Egbert,
 a virtual pet that lives in another Astropods agent. The two never call each other
 directly: they talk over Kafka.
 
